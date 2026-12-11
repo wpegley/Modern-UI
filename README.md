@@ -1,5 +1,5 @@
-## FreeCAD Modern-UI
-An alternative take on the default FreeCAD UI
+## FreeCAD Modern UI Remix
+An alternative take on the default FreeCAD UI: a remix of Hakan Seven's [Modern UI](https://github.com/HakanSeven12/Modern-UI) for FreeCAD 26.3 (Qt6), with a Fusion/ANSYS-style ribbon, tool-family blocks, auto-hide side docks and a saved default layout.
 
 ![AllMenus](https://user-images.githubusercontent.com/3831435/79070457-b0433580-7cde-11ea-834b-18b5560d7dfa.png)
 

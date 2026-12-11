@@ -40,7 +40,7 @@ class Preferences(QtWidgets.QDialog):
         super(Preferences, self).__init__(self.mw)
         self.setModal(True)
         self.resize(800, 450)
-        self.setWindowTitle("Modern UI Preferences")
+        self.setWindowTitle("Modern UI Remix Preferences")
 
         # Create selector
         selector = QtWidgets.QListWidget()

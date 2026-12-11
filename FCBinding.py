@@ -65,7 +65,7 @@ class MenuDock(QtWidgets.QDockWidget):
     def __init__(self):
         super(MenuDock, self).__init__(mw, QtCore.Qt.FramelessWindowHint)
         self.setObjectName("Modern Menu")
-        self.setWindowTitle("Modern Menu")
+        self.setWindowTitle("Modern UI Remix")   # objectName stays "Modern Menu" (saved layouts)
         self.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetFloatable)
         self.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
@@ -200,7 +200,7 @@ class ModernMenu(QModernMenu):
         Constructor
         """
         icon = QtGui.QIcon(path + 'ModernUI.svg')
-        super(ModernMenu, self).__init__(icon, 'Modern UI')
+        super(ModernMenu, self).__init__(icon, 'Modern UI Remix')
         self.actions = {}
         self.Enabled = {}
         self.createModernMenu()
@@ -263,7 +263,7 @@ class ModernMenu(QModernMenu):
         fileMenu.addSeparator()
         fileMenu.addButton(
             icon= path+'Settings', title='Modern Settings',handler=Preferences, 
-            statusTip='Set Modern Menu Preferences')
+            statusTip='Set Modern UI Remix preferences')
 
         # Add recent files
         fileMenu.recentFileClicked.connect(self.openFile)
@@ -537,7 +537,7 @@ def saveLayout(mw=None):
     lp.SetString("PinnedOpen", "|".join(pinned))
     widths = ["%s=%d" % (o.objectName(), o.orgWidth) for o in _pinObjects(mw) if o.orgWidth > 40]
     lp.SetString("OpenWidths", "|".join(widths))
-    FreeCAD.Console.PrintMessage("Modern UI: layout saved as the default.\n")
+    FreeCAD.Console.PrintMessage("Modern UI Remix: layout saved as the default.\n")
 
 
 def restoreWhenShown(mw, tries=[0]):
@@ -572,7 +572,7 @@ def restoreLayout(mw=None):
                 o.pin()                   # same as clicking its pin
         return True
     except Exception as e:
-        FreeCAD.Console.PrintWarning("Modern UI: could not restore the layout: %s\n" % e)
+        FreeCAD.Console.PrintWarning("Modern UI Remix: could not restore the layout: %s\n" % e)
         return False
 
 
@@ -648,7 +648,7 @@ def stackClipping(mw):
         try:
             stackVertically(inner)
         except Exception as e:
-            FreeCAD.Console.PrintWarning("Modern UI: could not stack Clipping: %s\n" % e)
+            FreeCAD.Console.PrintWarning("Modern UI Remix: could not stack Clipping: %s\n" % e)
 
 
 def _clippingOpen(mw):
@@ -681,7 +681,7 @@ def watchClipping(mw):
                     mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, d)
                     d.show()
         except Exception as e:
-            FreeCAD.Console.PrintWarning("Modern UI: could not open Clipping: %s\n" % e)
+            FreeCAD.Console.PrintWarning("Modern UI Remix: could not open Clipping: %s\n" % e)
     area.subWindowActivated.connect(lambda w: QtCore.QTimer.singleShot(0, lambda: onView(w)))
     # Clipping may also be opened by hand (View > Clipping plane): stack it
     # whenever it shows up

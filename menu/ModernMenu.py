@@ -783,7 +783,7 @@ class QModernMenu(QtWidgets.QWidget):
         self._appBtn.setIconSize(QtCore.QSize(20, 20))
         self._appBtn.setText("File")
         self._appBtn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self._appBtn.setToolTip("File, recent documents and Modern UI settings")
+        self._appBtn.setToolTip("File, recent documents and Modern UI Remix settings")
         self._appBtn.clicked.connect(self._showFileMenu)
 
         lbl = self._wsLabel = QtWidgets.QLabel("WORKSPACE")

@@ -409,7 +409,7 @@ def managed(dock):
     the overlay (the Tree view came back floating after a restart)."""
     name = dock.objectName()
     title = dock.windowTitle().replace('&', '')
-    if title == "Modern Menu":
+    if name == "Modern Menu" or title in ("Modern Menu", "Modern UI Remix"):
         return False
     skip = params.GetString("NoAutoHide", "Tree view").split("|")
     if name in skip or title in skip:
