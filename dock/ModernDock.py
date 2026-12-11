@@ -112,7 +112,8 @@ class ModernDock(QtCore.QObject):
             self.enableCollapsing(self.target)
 
     def disableCollapsing(self, dock):
-        object = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")[0]
+        object = _pinOf(dock)
+        if object is None: return          # no helper on this dock (yet)
         Icon = QtGui.QIcon(path+'UnPin')
         object.minimizeBtn.setIcon(Icon)
         self.openDock(dock)
@@ -124,7 +125,8 @@ class ModernDock(QtCore.QObject):
         except Exception: pass
         
     def enableCollapsing(self, dock):
-        object = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")[0]
+        object = _pinOf(dock)
+        if object is None: return          # no helper on this dock (yet)
         Icon = QtGui.QIcon(path+'Pin')
         object.minimizeBtn.setIcon(Icon)
         self.orgHeight = dock.size().height()
@@ -185,7 +187,8 @@ class ModernDock(QtCore.QObject):
 
     def openDock(self, dock):
         dock.setFeatures(self.visible)
-        object = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")[0]
+        object = _pinOf(dock)
+        if object is None: return          # no helper on this dock (yet)
         title = dock.windowTitle().replace('&', '')
         object.title.setText(title)
         self.docked = False
@@ -217,7 +220,8 @@ class ModernDock(QtCore.QObject):
         if (area is QtCore.Qt.LeftDockWidgetArea) or \
             (area is QtCore.Qt.RightDockWidgetArea):
             self.side = True
-            object = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")[0]
+            object = _pinOf(dock)
+            if object is None: return      # no helper on this dock (yet)
             text = dock.windowTitle().replace('&', '')
             title = "\n".join(text) + " "
             object.title.setText(title)

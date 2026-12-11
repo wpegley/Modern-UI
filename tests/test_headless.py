@@ -443,6 +443,17 @@ QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(300, 300)))
 app.sendEvent(bar, QtCore.QEvent(QtCore.QEvent.Type.Leave))
 loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(700, loop.quit); loop.exec(); settle()
 check(all(d.maximumWidth() <= 24 for d in rs), "leaving the strip collapses it again")
+bare = QtWidgets.QDockWidget("Bare", mw); bare.setObjectName("Bare panel")
+mw.removeEventFilter(mw.findChildren(QtCore.QObject, "Reportpin")[0]) if False else None
+mw.blockSignals(True)
+mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, bare); bare.show(); settle()
+for o in mw.findChildren(QtCore.QObject, "Bare panelpin"): o.setObjectName("gone")   # a dock with no helper
+mw.blockSignals(False)
+errs = []
+old_hook = sys.excepthook; sys.excepthook = lambda *a: errs.append(a[1])
+app.sendEvent(rs[0], QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
+sys.excepthook = old_hook
+check(not errs, "hovering the right side with a helper-less dock there raises nothing %s" % [str(e) for e in errs])
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))
