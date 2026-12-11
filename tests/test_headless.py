@@ -400,6 +400,14 @@ mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, clipDock); clipDock.show(); sett
 newView()
 check(ran == ["Std_ToggleClipPlane"], "an open Clipping panel isn't toggled shut by the next view")
 menu._clipAct.setChecked(False)
+# ---- the transparent Tree view is FreeCAD's, not the collapse helper's -----
+from dock import ModernDock as MD
+tv = QtWidgets.QDockWidget("Tree View", mw); tv.setObjectName("Tree view")
+mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, tv); tv.show(); settle()
+check(not mw.findChildren(QtCore.QObject, "Tree viewpin") and tv.titleBarWidget() is None,
+      "Tree view left alone by the auto-hide helper (overlay keeps working)")
+ov = QtWidgets.QDockWidget("Other", None); ov.setObjectName("Overlaid"); sp = QtWidgets.QSplitter(); ov.setParent(sp)
+check(not MD.managed(ov), "a dock inside an overlay panel is left alone")
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))

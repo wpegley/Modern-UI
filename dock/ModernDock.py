@@ -138,7 +138,7 @@ class ModernDock(QtCore.QObject):
         if source is mw and event.type() == QtCore.QEvent.Type.ChildAdded:
             if isinstance(event.child(), QtWidgets.QDockWidget):
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
-                    if dockWid.windowTitle().replace('&', '') == "Modern Menu":continue
+                    if not managed(dockWid): continue
                     object = mw.findChildren(QtCore.QObject, dockWid.objectName()+"pin")
                     if not object: ModernDock(dockWid)
             return True
@@ -228,10 +228,25 @@ class ModernDock(QtCore.QObject):
     def onClose(self):
         self.deleteLater()
 
+def managed(dock):
+    """Docks the collapse helper may take over. FreeCAD's transparent overlay
+    panels are FreeCAD's own: replacing their title bar and features broke
+    the overlay (the Tree view came back floating after a restart)."""
+    name = dock.objectName()
+    title = dock.windowTitle().replace('&', '')
+    if title == "Modern Menu":
+        return False
+    skip = params.GetString("NoAutoHide", "Tree view").split("|")
+    if name in skip or title in skip:
+        return False
+    if dock.parent() is not mw:          # inside an overlay panel
+        return False
+    return True
+
+
 def run():
     for dock in mw.findChildren(QtWidgets.QDockWidget):
-        #if dock.windowTitle() == "Report view":continue
-        if dock.windowTitle().replace('&', '') == "Modern Menu":continue
+        if not managed(dock): continue
         ModernDock(dock)
 
     for dock in mw.findChildren(QtWidgets.QDockWidget):
