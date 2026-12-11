@@ -95,7 +95,7 @@ class ModernDock(QtCore.QObject):
 
         for dockWid in mw.findChildren(QtWidgets.QDockWidget):
             # the ribbon can share this side now; it has no collapse helper
-            if dockWid.windowTitle().replace('&', '') == "Modern Menu": continue
+            if not managed(dockWid) or area == QtCore.Qt.NoDockWidgetArea: continue
             if dockWid.isVisible and (mw.dockWidgetArea(dockWid) is area):
                 if self.autoHide or dockWid.isFloating():
                     self.disableCollapsing(dockWid)
@@ -154,7 +154,7 @@ class ModernDock(QtCore.QObject):
             if (event.type() == QtCore.QEvent.Type.Enter) or \
                 (self.target.isFloating() and self.docked):
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
-                    if dockWid.windowTitle().replace('&', '') == "Modern Menu":continue
+                    if not managed(dockWid) or area == QtCore.Qt.NoDockWidgetArea: continue
                     if dockWid.isVisible and (mw.dockWidgetArea(dockWid) is area):
                         if dockWid.isFloating() == False:
                             self.openDock(dockWid)
@@ -162,7 +162,7 @@ class ModernDock(QtCore.QObject):
 
             elif event.type() == QtCore.QEvent.Type.Leave:
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
-                    if dockWid.windowTitle().replace('&', '') == "Modern Menu": continue
+                    if not managed(dockWid) or area == QtCore.Qt.NoDockWidgetArea: continue
                     if dockWid.isVisible and (mw.dockWidgetArea(dockWid) is area):
                         if dockWid.isFloating() == False:
                             self.collapsedDock(dockWid, area)

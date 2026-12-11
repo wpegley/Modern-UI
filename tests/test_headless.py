@@ -406,6 +406,15 @@ tv = QtWidgets.QDockWidget("Tree View", mw); tv.setObjectName("Tree view")
 mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, tv); tv.show(); settle()
 check(not mw.findChildren(QtCore.QObject, "Tree viewpin") and tv.titleBarWidget() is None,
       "Tree view left alone by the auto-hide helper (overlay keeps working)")
+fl = QtWidgets.QDockWidget("", mw); fl.setObjectName(""); mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, fl)
+fl.setFloating(True); fl.hide(); MD.ModernDock(fl)
+ovl = QtWidgets.QSplitter(mw); tv.setParent(ovl); tv.show(); settle()   # as FreeCAD's overlay does
+app.sendEvent(fl, QtCore.QEvent(QtCore.QEvent.Type.Leave)); settle()
+check(tv.maximumHeight() > 1000, "an area-less dock's collapse doesn't crush the overlay Tree view (max %d)" % tv.maximumHeight())
+nd = QtWidgets.QDockWidget("New panel", mw); nd.setObjectName("New panel")
+mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, nd); settle()      # e.g. FreeCAD adding a panel on Create body
+check(not mw.findChildren(QtCore.QObject, "Tree viewpin") and tv.maximumHeight() > 1000,
+      "a new panel appearing doesn't re-attach the collapse helper to the Tree view (max %d)" % tv.maximumHeight())
 ov = QtWidgets.QDockWidget("Other", None); ov.setObjectName("Overlaid"); sp = QtWidgets.QSplitter(); ov.setParent(sp)
 check(not MD.managed(ov), "a dock inside an overlay panel is left alone")
 app.removeEventFilter(watch)
