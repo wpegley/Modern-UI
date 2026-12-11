@@ -163,7 +163,12 @@ class ModernDock(QtCore.QObject):
                 # remember the size the user drags an open dock to
                 if not self.docked and not self.target.isFloating():
                     s = event.size()
-                    if s.width() > 40: self.orgWidth = s.width()
+                    if s.width() > 40:
+                        self.orgWidth = s.width()
+                        # tabs in one group share one open width
+                        for t in mw.tabifiedDockWidgets(self.target):
+                            o = _pinOf(t)
+                            if o is not None: o.orgWidth = s.width()
                     if s.height() > 40: self.orgHeight = s.height()
                 return False
             if (event.type() == QtCore.QEvent.Type.Enter) or \
