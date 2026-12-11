@@ -59,15 +59,133 @@ class MenuDock(QtWidgets.QDockWidget):
     Create QDockWidget for ModernMenu.
     """
 
+    SIDE = (QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea)
+    TREE_DOCKS = ("Combo View", "Tree view", "Model")
+
     def __init__(self):
         super(MenuDock, self).__init__(mw, QtCore.Qt.FramelessWindowHint)
         self.setObjectName("Modern Menu")
         self.setWindowTitle("Modern Menu")
-        self.setTitleBarWidget(QtWidgets.QWidget())
-        self.setWidget(ModernMenu())
+        self.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable
+                         | QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        self.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        self._grip = DockGrip(self)
+        self.setTitleBarWidget(self._grip)
+        menu = ModernMenu()
+        self.setWidget(menu)
         self.setMinimumHeight(0)
-        sp = self.sizePolicy()
-        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Ignored)
+        menu.dockRequested.connect(self.moveTo)
+        self.dockLocationChanged.connect(self._areaChanged)
+        self.topLevelChanged.connect(self._floatingChanged)
+        self._applyOrientation(QtCore.Qt.TopDockWidgetArea)
+
+    # -- where the ribbon lives ------------------------------------------
+    def _applyOrientation(self, area):
+        vertical = area in self.SIDE
+        if self.isFloating():
+            vertical = self.height() > self.width()
+        # grip runs along the short side: left edge at the top, top edge at a side
+        f = self.features()
+        vt = QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetVerticalTitleBar
+        self.setFeatures(f & ~vt if vertical else f | vt)
+        self._grip.setVertical(not vertical)
+        self.widget().setVertical(vertical)
+
+    def _areaChanged(self, area):
+        self._applyOrientation(area)
+        name = {QtCore.Qt.LeftDockWidgetArea: "left", QtCore.Qt.RightDockWidgetArea: "right",
+                QtCore.Qt.BottomDockWidgetArea: "bottom"}.get(area, "top")
+        p.SetString("DockArea", name)
+
+    def _floatingChanged(self, floating):
+        if floating:
+            self._applyOrientation(None)
+            p.SetString("DockArea", "float")
+
+    def _treeDock(self):
+        for name in self.TREE_DOCKS:
+            d = mw.findChild(QtWidgets.QDockWidget, name)
+            if d is not None and d is not self and not d.isFloating() and d.isVisible():
+                return d
+        return None
+
+    def moveTo(self, where):
+        """'top', 'left' (beside the tree view), 'right' or 'float'."""
+        menu = self.widget()
+        if where == "float":
+            self.setFloating(True)
+            self.resize(VERTICAL_FLOAT)
+            self._applyOrientation(None)
+            p.SetString("DockArea", "float")
+            return
+        self.setFloating(False)
+        if where == "left":
+            tree = self._treeDock()
+            if tree is not None and mw.dockWidgetArea(tree) == QtCore.Qt.LeftDockWidgetArea:
+                mw.splitDockWidget(tree, self, QtCore.Qt.Horizontal)
+            else:
+                mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, self)
+            area = QtCore.Qt.LeftDockWidgetArea
+        elif where == "right":
+            mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, self)
+            area = QtCore.Qt.RightDockWidgetArea
+        else:
+            mw.addDockWidget(QtCore.Qt.TopDockWidgetArea, self)
+            area = QtCore.Qt.TopDockWidgetArea
+        self._areaChanged(area)
+        # size it once the main window has re-laid out its dock areas,
+        # otherwise the new split gets the minimum width
+        def size():
+            if area in self.SIDE:
+                mw.resizeDocks([self], [menu.sizeHint().width()], QtCore.Qt.Horizontal)
+            else:
+                mw.resizeDocks([self], [menu.sizeHint().height()], QtCore.Qt.Vertical)
+        size()
+        QtCore.QTimer.singleShot(0, size)
+
+
+VERTICAL_FLOAT = QtCore.QSize(280, 640)
+
+
+class DockGrip(QtWidgets.QWidget):
+    """Thin dotted handle to drag the ribbon to another dock position.
+
+    It replaces the dock's title bar; Qt starts the drag from it because
+    the grip ignores mouse presses.
+    """
+
+    def __init__(self, dock):
+        super().__init__(dock)
+        self._vertical = True
+        self.setCursor(QtCore.Qt.SizeAllCursor)
+        self.setToolTip("Drag to move the ribbon (top, beside the tree view, right, or float)")
+
+    def setVertical(self, vertical):
+        self._vertical = vertical
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self):
+        return QtCore.QSize(8, 8)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(8, 8)
+
+    def paintEvent(self, ev):
+        from menu import theme
+        t = theme.CURRENT or theme.LIGHT
+        qp = QtGui.QPainter(self)
+        qp.fillRect(self.rect(), QtGui.QColor(t["bar"]))
+        qp.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        qp.setPen(QtCore.Qt.NoPen)
+        qp.setBrush(QtGui.QColor(t["caption"]))
+        r = self.rect()
+        for i in range(-2, 3):
+            if self._vertical:
+                c = QtCore.QPointF(r.center().x() + 0.5, r.center().y() + i * 5)
+            else:
+                c = QtCore.QPointF(r.center().x() + i * 5, r.center().y() + 0.5)
+            qp.drawEllipse(c, 1.2, 1.2)
 
 
 class ModernMenu(QModernMenu):
@@ -162,6 +280,23 @@ class ModernMenu(QModernMenu):
 
     # Toolbars that stay out of the ribbon (FreeCAD chrome, not commands)
     SKIP_TOOLBARS = ('Workbench', 'View', 'Macro')
+    # FreeCAD-wide toolbars merged into one compact "General" panel
+    GENERAL_TOOLBARS = ('File', 'Edit', 'Clipboard', 'Structure',
+                        'Individual views', 'Navigation', 'Help')
+
+    def _addToolbar(self, section, toolbar, large=None):
+        """Copy one FreeCAD toolbar's commands into a ribbon panel."""
+        TB = mw.findChildren(QtWidgets.QToolBar, toolbar)
+        if not TB: return
+        for action in TB[0].actions():
+            if action.isSeparator():
+                if section.actions_(): section.addSeparator()
+                continue
+            if not action.text() or isinstance(action, QtWidgets.QWidgetAction):
+                continue
+            btn = TB[0].widgetForAction(action)
+            menu = btn.menu() if isinstance(btn, QtWidgets.QToolButton) else None
+            section.addAction(action, menu=menu, large=False if large is False else None)
     KEEP_VISIBLE = ("draft_status_scale_widget", "draft_snap_widget")
 
     def _syncToActive(self):
@@ -214,26 +349,26 @@ class ModernMenu(QModernMenu):
         self._retries = 0
 
         NOR = {"3": 3, "4": 4}.get(p.GetString("NumberOfRows", "3"), 5)
-        for toolbar in workbench.listToolbars():
-            if toolbar in self.SKIP_TOOLBARS: continue
-            TB = mw.findChildren(QtWidgets.QToolBar, toolbar)
-            if not TB: continue
-            title = toolbar.replace(tabName + " ", "")
-            section = None
-            for action in TB[0].actions():
-                if action.isSeparator():
-                    if section is not None: section.addSeparator()
-                    continue
-                if not action.text():
-                    continue
-                if isinstance(action, QtWidgets.QWidgetAction):
-                    continue
-                if section is None:
-                    section = tab.addSection(title, NOR)
-                btn = TB[0].widgetForAction(action)
-                menu = btn.menu() if isinstance(btn, QtWidgets.QToolButton) else None
-                section.addAction(action, menu=menu)
+        names = [n for n in workbench.listToolbars() if n not in self.SKIP_TOOLBARS]
 
+        # FreeCAD-wide toolbars (File, Edit, Clipboard, views...) share one
+        # compact GENERAL panel: small icons, no big tiles.
+        general = [n for n in self.GENERAL_TOOLBARS if n in names]
+        if general:
+            section = tab.addSection("General", NOR, maxCols=12)
+            for i, name in enumerate(general):
+                if i: section.addSeparator()
+                self._addToolbar(section, name, large=False)
+            if not section.actions_():
+                tab.removeSection(section)
+
+        for toolbar in names:
+            if toolbar in general: continue
+            title = toolbar.replace(tabName + " ", "")
+            section = tab.addSection(title, NOR)
+            self._addToolbar(section, toolbar)
+            if not section.actions_():
+                tab.removeSection(section)
         self.Enabled[tabName] = True
 
     def _refreshSearch(self, workbench):
@@ -339,9 +474,16 @@ class run:
         if name != "NoneWorkbench":
             # Disable connection after activation
             mw = FreeCADGui.getMainWindow()
-            mw.workbenchActivated.disconnect(run)
+            try:
+                mw.workbenchActivated.disconnect(run)
+            except (RuntimeError, TypeError):
+                pass
             if disable: return
-            mw.addDockWidget(
-                QtCore.Qt.TopDockWidgetArea, MenuDock())
+            dock = MenuDock()
+            mw.addDockWidget(QtCore.Qt.TopDockWidgetArea, dock)
+            # put it back where the user left it
+            where = p.GetString("DockArea", "top")
+            if where in ("left", "right", "float"):
+                QtCore.QTimer.singleShot(0, lambda: dock.moveTo(where))
             CollapsDock = p.GetString("CollapsibleDock", "On")
             if CollapsDock == "On": ModernDock.run()

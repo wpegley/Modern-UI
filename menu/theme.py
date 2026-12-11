@@ -163,6 +163,8 @@ def stylesheet(t):
     selection-background-color: {hover}; selection-color: {text};
     outline: 0; padding: 4px;
 }}
+#MUIWorkspace[mui_vertical="true"] {{ min-width: 0px; }}
+#MUISearch[mui_vertical="true"] {{ min-width: 0px; }}
 #MUIWorkspaceLabel {{ color: {caption}; font-size: 8pt; letter-spacing: 1px; }}
 
 #MUISearch {{

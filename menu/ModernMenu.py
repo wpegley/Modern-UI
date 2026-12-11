@@ -27,6 +27,7 @@ LARGE_ICON = 32
 SMALL_ICON = 20
 STRIP_ICON = 20          # all tiles in the compact one-row strip
 STRIP_HEIGHT = 34        # ribbon height of the strip (px)
+VERTICAL_WIDTH = 260     # preferred width when docked beside the tree view
 LARGE_WIDTH = 68         # px, Fusion-like fixed tile width
 MAX_LARGE = 2            # large tiles per panel, the rest are compact
 MAX_SMALL_COLS = 4       # compact columns per panel before overflow
@@ -67,6 +68,68 @@ def _wrap2(text, fm, width):
 
 def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class FlowLayout(QtWidgets.QLayout):
+    """Left-to-right layout that wraps to the next row (vertical docking)."""
+
+    def __init__(self, parent=None, spacing=2):
+        super().__init__(parent)
+        self._items = []
+        self._sp = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, w):
+        return self._do(QtCore.QRect(0, 0, w, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        s = QtCore.QSize()
+        for it in self._items:
+            s = s.expandedTo(it.minimumSize())
+        return s
+
+    def _do(self, rect, test):
+        x, y, line = rect.x(), rect.y(), 0
+        for it in self._items:
+            if it.widget() is not None and not it.widget().isVisibleTo(it.widget().parentWidget()):
+                continue
+            hint = it.sizeHint()
+            nx = x + hint.width() + self._sp
+            if nx - self._sp > rect.right() + 1 and line > 0:
+                x = rect.x()
+                y += line + self._sp
+                nx = x + hint.width() + self._sp
+                line = 0
+            if not test:
+                it.setGeometry(QtCore.QRect(QtCore.QPoint(x, y), hint))
+            x = nx
+            line = max(line, hint.height())
+        return y + line - rect.y()
 
 
 class RibbonButton(QtWidgets.QToolButton):
@@ -153,10 +216,11 @@ class RibbonButton(QtWidgets.QToolButton):
 class QModernSection(QtWidgets.QWidget):
     """A ribbon panel: tiles on top, a caption dropdown underneath."""
 
-    def __init__(self, title, numRow=3):
+    def __init__(self, title, numRow=3, maxCols=None):
         super().__init__()
         self.setObjectName("MUIPanel")
         self._rows = max(2, int(numRow))
+        self._maxCols = maxCols or MAX_SMALL_COLS
         self._title = title
         self._actions = []
         self._tiles = []
@@ -189,8 +253,9 @@ class QModernSection(QtWidgets.QWidget):
         lay.addLayout(self._grid, 1)
         lay.addWidget(self._caption, 0, Qt.AlignHCenter)
 
-    @staticmethod
-    def _newGrid():
+    def _newGrid(self):
+        if getattr(self, "_mode", "full") == "vertical":
+            return FlowLayout(spacing=2)
         g = QtWidgets.QGridLayout()
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(2)
@@ -215,18 +280,21 @@ class QModernSection(QtWidgets.QWidget):
             large = self._large < MAX_LARGE
         if not large:
             smalls = len(self._tiles) - self._large
-            if smalls >= MAX_SMALL_COLS * self._rows:
+            if smalls >= self._maxCols * self._rows:
                 return None                 # reachable from the caption menu
         btn = RibbonButton(action, large, menu)
         if large:
             self._large += 1
         self._tiles.append(btn)
+        btn.setCompact(self._mode != "full")
         self._place(btn)
-        btn.setCompact(self._mode == "strip")
         return btn
 
     def _place(self, btn):
         """Put one tile into the grid according to the current mode."""
+        if self._mode == "vertical":
+            self._grid.addWidget(btn)
+            return
         if self._mode == "strip":
             self._grid.addWidget(btn, 0, self._col, Qt.AlignLeft | Qt.AlignVCenter)
             self._col += 1
@@ -245,27 +313,35 @@ class QModernSection(QtWidgets.QWidget):
             self._col += 1
 
     def setMode(self, mode):
-        """'full': tiles + labels + caption.  'strip': one row of icons."""
+        """'full': tiles + labels + caption below.
+        'strip': one row of icons, no caption.
+        'vertical': caption on top, icons wrapping to the panel width."""
         if mode == self._mode:
             return
         self._mode = mode
         # A QGridLayout keeps its old row count and minimum heights after
-        # takeAt(), which left strip tiles below a 40px ribbon. Build a
-        # fresh grid instead.
+        # takeAt(), which left strip tiles below a 40px ribbon. Rebuild the
+        # whole panel layout instead.
         outer = self.layout()
         old = self._grid
         while old.count():
             old.takeAt(0)
         outer.removeItem(old)
+        outer.removeWidget(self._caption)
         old.deleteLater()
         self._grid = self._newGrid()
-        outer.insertLayout(0, self._grid, 1)
+        if mode == "vertical":
+            outer.addWidget(self._caption, 0, Qt.AlignLeft)
+            outer.addLayout(self._grid, 0)
+        else:
+            outer.addLayout(self._grid, 1)
+            outer.addWidget(self._caption, 0, Qt.AlignHCenter)
         self._col = self._row = 0
         for btn in self._tiles:
-            btn.setCompact(mode == "strip")
+            btn.setCompact(mode != "full")
             self._place(btn)
-        self._caption.setVisible(mode == "full")
-        self.layout().setContentsMargins(4, 2 if mode == "full" else 0, 4, 0)
+        self._caption.setVisible(mode != "strip")
+        outer.setContentsMargins(4, 2 if mode == "full" else 0, 4, 4 if mode == "vertical" else 0)
 
     def mode(self):
         return self._mode
@@ -301,13 +377,15 @@ class QModernTab(QtWidgets.QWidget):
     def _shortcuts(self):
         return []
 
-    def addSection(self, title, numRow=3):
-        section = QModernSection(title, numRow)
+    def addSection(self, title, numRow=3, maxCols=None):
+        section = QModernSection(title, numRow, maxCols)
         stretch_at = self._lay.count() - 1
         if self._sections:
             sep = QtWidgets.QFrame()
             sep.setObjectName("MUIPanelSep")
             sep.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            sep.setVisible(self._mode != "vertical")
+            section._sep = sep
             self._lay.insertWidget(stretch_at, sep)
             stretch_at += 1
         self._lay.insertWidget(stretch_at, section)
@@ -315,10 +393,35 @@ class QModernTab(QtWidgets.QWidget):
         section.setMode(self._mode)
         return section
 
+    def removeSection(self, section):
+        if section not in self._sections:
+            return
+        self._sections.remove(section)
+        for w in (getattr(section, "_sep", None), section):
+            if w is not None:
+                self._lay.removeWidget(w)
+                w.deleteLater()
+        # the new first panel must not start with a separator
+        if self._sections and getattr(self._sections[0], "_sep", None) is not None:
+            sep = self._sections[0]._sep
+            self._lay.removeWidget(sep)
+            sep.deleteLater()
+            self._sections[0]._sep = None
+
     def setMode(self, mode):
         self._mode = mode
-        self._lay.setContentsMargins(6, 4 if mode == "full" else 1, 6, 2 if mode == "full" else 1)
+        vertical = mode == "vertical"
+        self._lay.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if vertical
+                               else QtWidgets.QBoxLayout.Direction.LeftToRight)
+        self._lay.setSpacing(8 if vertical else 2)
+        if vertical:
+            self._lay.setContentsMargins(6, 6, 6, 6)
+        else:
+            self._lay.setContentsMargins(6, 4 if mode == "full" else 1, 6, 2 if mode == "full" else 1)
         for s in self._sections:
+            sep = getattr(s, "_sep", None)
+            if sep is not None:
+                sep.setVisible(not vertical)
             s.setMode(mode)
 
     def mode(self):
@@ -341,6 +444,7 @@ class QModernMenu(QtWidgets.QWidget):
     """
 
     workspaceChanged = QtCore.Signal(int)
+    dockRequested = QtCore.Signal(str)   # "top" | "left" | "right" | "float"
 
     def __init__(self, icon, project):
         super().__init__()
@@ -365,9 +469,6 @@ class QModernMenu(QtWidgets.QWidget):
         bar = QtWidgets.QWidget()
         bar.setObjectName("MUIBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        barLay = QtWidgets.QHBoxLayout(bar)
-        barLay.setContentsMargins(6, 4, 6, 4)
-        barLay.setSpacing(8)
 
         self._appBtn = QtWidgets.QToolButton()
         self._appBtn.setObjectName("MUIAppButton")
@@ -377,11 +478,9 @@ class QModernMenu(QtWidgets.QWidget):
         self._appBtn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self._appBtn.setToolTip("File, recent documents and Modern UI settings")
         self._appBtn.clicked.connect(self._showFileMenu)
-        barLay.addWidget(self._appBtn)
 
-        lbl = QtWidgets.QLabel("WORKSPACE")
+        lbl = self._wsLabel = QtWidgets.QLabel("WORKSPACE")
         lbl.setObjectName("MUIWorkspaceLabel")
-        barLay.addWidget(lbl)
 
         self._combo = QtWidgets.QComboBox()
         self._combo.setObjectName("MUIWorkspace")
@@ -390,9 +489,6 @@ class QModernMenu(QtWidgets.QWidget):
         self._combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
         self._combo.setToolTip("Switch workbench")
         self._combo.currentIndexChanged.connect(self._comboChanged)
-        barLay.addWidget(self._combo)
-
-        barLay.addStretch(1)
 
         self._search = QtWidgets.QLineEdit()
         self._search.setObjectName("MUISearch")
@@ -409,7 +505,6 @@ class QModernMenu(QtWidgets.QWidget):
         self._completer = comp
         self._search.setCompleter(comp)
         self._search.returnPressed.connect(self._runTyped)
-        barLay.addWidget(self._search)
 
         self._minBtn = QtWidgets.QToolButton()
         self._minBtn.setObjectName("MUIIconButton")
@@ -417,7 +512,27 @@ class QModernMenu(QtWidgets.QWidget):
         self._minBtn.setAutoRaise(True)
         self._minBtn.setToolTip("Collapse the ribbon")
         self._minBtn.clicked.connect(self.toggleCollapsed)
-        barLay.addWidget(self._minBtn)
+
+        # dock position: top / beside the tree view / right / floating
+        self._dockBtn = QtWidgets.QToolButton()
+        self._dockBtn.setObjectName("MUIIconButton")
+        self._dockBtn.setText("⋮")
+        self._dockBtn.setAutoRaise(True)
+        self._dockBtn.setToolTip("Ribbon position")
+        self._dockBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        dm = QtWidgets.QMenu(self._dockBtn)
+        for label, where in (("Dock at top", "top"),
+                             ("Dock beside the tree view", "left"),
+                             ("Dock on the right", "right"),
+                             ("Float", "float")):
+            a = dm.addAction(label)
+            a.triggered.connect(lambda _=False, w=where: self.dockRequested.emit(w))
+        self._dockBtn.setMenu(dm)
+        self._dockBtn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
+
+        self._vertical = False
+        self._bar = bar
+        self._layoutBar()
 
         # --- ribbon --------------------------------------------------------
         self._stack = QtWidgets.QStackedWidget()
@@ -506,10 +621,13 @@ class QModernMenu(QtWidgets.QWidget):
         self._tabs.append(tab)
         scrl = QtWidgets.QScrollArea()
         scrl.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scrl.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scrl.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        v = getattr(self, "_vertical", False)
+        scrl.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if v else Qt.ScrollBarAlwaysOff)
+        scrl.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if v else Qt.ScrollBarAsNeeded)
         scrl.setWidgetResizable(True)
         scrl.setWidget(tab)
+        if self._ribbonMode in ("strip", "vertical"):
+            tab.setMode(self._ribbonMode)
         self._stack.addWidget(scrl)
         self._changing = True
         self._combo.addItem(icon, title)
@@ -559,12 +677,80 @@ class QModernMenu(QtWidgets.QWidget):
         if self._QFileMenu is not None:
             self._QFileMenu.exec(self._appBtn.mapToGlobal(QtCore.QPoint(0, self._appBtn.height())))
 
+    # ---- orientation (docked at top vs. beside the tree view) -------------
+    def _layoutBar(self):
+        """Horizontal: one row.  Vertical: File + buttons / workspace / search."""
+        bar = self._bar
+        old = bar.layout()
+        if old is not None:
+            while old.count():
+                old.takeAt(0)
+            QtWidgets.QWidget().setLayout(old)      # detach and discard
+        for w in (self._combo, self._search):
+            w.setProperty("mui_vertical", "true" if self._vertical else "false")
+            w.style().unpolish(w)
+            w.style().polish(w)
+        self._appBtn.setMinimumWidth(self._appBtn.sizeHint().width())
+        g = QtWidgets.QGridLayout(bar)
+        g.setContentsMargins(6, 4, 6, 4)
+        g.setHorizontalSpacing(8)
+        g.setVerticalSpacing(4)
+        if not self._vertical:
+            g.addWidget(self._appBtn, 0, 0)
+            g.addWidget(self._wsLabel, 0, 1)
+            g.addWidget(self._combo, 0, 2)
+            g.setColumnStretch(3, 1)
+            g.addWidget(self._search, 0, 4)
+            g.addWidget(self._dockBtn, 0, 5)
+            g.addWidget(self._minBtn, 0, 6)
+            self._wsLabel.show()
+            self._minBtn.show()
+            self._search.setMinimumWidth(220)
+            self._combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        else:
+            g.addWidget(self._appBtn, 0, 0)
+            g.setColumnStretch(1, 1)
+            g.addWidget(self._dockBtn, 0, 2)
+            g.addWidget(self._combo, 1, 0, 1, 3)
+            g.addWidget(self._search, 2, 0, 1, 3)
+            self._wsLabel.hide()
+            self._minBtn.hide()                       # auto-hide is for the top
+            self._search.setMinimumWidth(0)
+            self._combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self._combo.setMinimumContentsLength(8)
+
+    def isVertical(self):
+        return self._vertical
+
+    def setVertical(self, vertical):
+        """Lay the ribbon out for a side dock (True) or the top (False)."""
+        vertical = bool(vertical)
+        if vertical == self._vertical:
+            return
+        if vertical and self._autoHide:
+            self.setAutoHide(False, save=False)
+        self._vertical = vertical
+        self._layoutBar()
+        for i in range(self._stack.count()):
+            scrl = self._stack.widget(i)
+            scrl.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if vertical else Qt.ScrollBarAlwaysOff)
+            scrl.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if vertical else Qt.ScrollBarAsNeeded)
+        self._ribbonMode = None
+        self._stack.setVisible(True)
+        self._updateMode()
+        self.updateGeometry()
+
     # ---- height: full -> strip -> bar only ----------------------------------
     def minimumSizeHint(self):
+        if self._vertical:
+            return QtCore.QSize(150, self._bar.sizeHint().height() + 40)
         # Let the dock handle shrink right down to the top bar.
         return QtCore.QSize(200, self._bar.sizeHint().height())
 
     def sizeHint(self):
+        if self._vertical:
+            return QtCore.QSize(VERTICAL_WIDTH, 600)
         # Ask for the full layout so the dock opens with full panels.
         h = self._bar.sizeHint().height()
         if not self._autoHide:
@@ -588,7 +774,7 @@ class QModernMenu(QtWidgets.QWidget):
             return
         self._ribbonMode = mode
         for tab in self._tabs:
-            tab.setMode("strip" if mode == "strip" else "full")
+            tab.setMode(mode if mode in ("strip", "vertical") else "full")
         if not self._autoHide:
             self._stack.setVisible(mode != "bar")
         self._refit()
@@ -611,9 +797,20 @@ class QModernMenu(QtWidgets.QWidget):
             page.layout().activate()
             vp = scrl.viewport().size()
             hint = page.minimumSizeHint()
-            page.resize(max(vp.width(), hint.width()), max(vp.height(), hint.height()))
+            if self._vertical:
+                # icons wrap: the height follows from the width
+                w = vp.width()
+                lay = page.layout()
+                h = lay.heightForWidth(w) if lay.hasHeightForWidth() else hint.height()
+                page.resize(w, max(vp.height(), h, hint.height()))
+            else:
+                page.resize(max(vp.width(), hint.width()), max(vp.height(), hint.height()))
 
     def _updateMode(self):
+        if self._vertical:
+            self._setRibbonMode("vertical")
+            self._refit()
+            return
         if self._autoHide:
             self._setRibbonMode("full")
             return

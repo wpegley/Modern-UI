@@ -18,11 +18,16 @@ app = QtWidgets.QApplication([])
 mw = QtWidgets.QMainWindow()
 mw.resize(1500, 800)
 mw.setCentralWidget(QtWidgets.QLabel("3D view"))
+tree = QtWidgets.QDockWidget("Combo View", mw); tree.setObjectName("Combo View")
+combi = QtWidgets.QTabWidget(); combi.setObjectName("combiTab"); combi.addTab(QtWidgets.QTreeWidget(), "Model")
+tree.setWidget(combi); mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, tree)
 
 class Sig(QtCore.QObject):
     workbenchActivated = QtCore.Signal(str)
+    mainWindowClosed = QtCore.Signal()
 sig = Sig()
 mw.workbenchActivated = sig.workbenchActivated
+mw.mainWindowClosed = sig.mainWindowClosed
 
 fired = []
 def mkaction(text, tip=""):
@@ -35,6 +40,9 @@ def mkaction(text, tip=""):
 
 WB = {
     "PartDesignWorkbench": ("Part Design", {
+        "File": ["New", "Open", "Save"], "Edit": ["Undo", "Redo"],
+        "Clipboard": ["Cut", "Copy", "Paste"],
+        "Individual views": ["Isometric", "Front", "Top", "Right"],
         "Part Design Helper": ["Create body", "Create sketch", "Validate sketch", "Check geometry"],
         "Part Design Modeling": ["Pad", "Revolution", "Additive loft", "Additive pipe", "Additive helix",
                                  "Pocket", "Hole", "Groove", "Subtractive loft", "Subtractive pipe",
@@ -119,8 +127,13 @@ check(menu._combo.count() == 2, "workspace dropdown lists both workbenches")
 check(menu.currentTitle() == "Part Design", "dropdown follows the active workbench")
 tab = menu.currentTab()
 titles = [s.title() for s in tab.sections()]
-check(titles == ["Helper", "Modeling"], "panels built from toolbars, chrome toolbars skipped: %s" % titles)
-modeling = tab.sections()[1]
+check(titles == ["General", "Helper", "Modeling"], "File/Edit/Clipboard/views merged into General: %s" % titles)
+general = tab.sections()[0]
+gtexts = [a.text() for a in general.actions_()]
+check(all(x in gtexts for x in ("Save", "Undo", "Paste", "Isometric")), "General holds all four toolbars (%d commands)" % len(gtexts))
+check(all(not t.isLarge() for t in general._tiles), "General uses small icons only")
+check(general.overflowCount() == 0, "General shows every command")
+modeling = tab.sections()[2]
 check(len(modeling.actions_()) == 19, "every command in the caption menu")
 check(modeling.overflowCount() > 0, "overflow commands kept out of the tiles (%d)" % modeling.overflowCount())
 check(all(not tb.isVisible() for tb in toolbars.values()), "FreeCAD toolbars hidden")
@@ -140,7 +153,7 @@ check([s.title() for s in menu.currentTab().sections()] == ["Model", "Analysis"]
 # switch from outside (Python console)
 FreeCADGui.activateWorkbench("PartDesignWorkbench"); app.processEvents()
 check(menu.currentTitle() == "Part Design", "dropdown follows outside switch")
-check(len(tab.sections()) == 2, "panels not duplicated on revisit")
+check(len(tab.sections()) == 3, "panels not duplicated on revisit")
 
 # search
 check(menu.ribbonMode() == "full", "opens with full panels (ribbon %dpx)" % menu._stack.height())
@@ -223,5 +236,53 @@ check(not menu.isAutoHide() and menu._stack.isVisible() and menu._stack.parentWi
       "pinning puts the ribbon back")
 check(dock.maximumHeight() > 1000, "dock can grow again")
 
+# ---- dock beside the tree view (wide screens: trade width for height) ---
+def settle():
+    for _ in range(4): app.processEvents()
+check(dock.titleBarWidget() is not None and dock.titleBarWidget().width() > 0
+      and bool(dock.features() & QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable),
+      "ribbon has a drag grip and can be moved")
+menu.dockRequested.emit("left"); settle()
+check(mw.dockWidgetArea(dock) == QtCore.Qt.LeftDockWidgetArea, "position menu docks it on the left")
+tg, dg = tree.geometry(), dock.geometry()
+check(dg.left() >= tg.right() - 2 and dg.top() < tg.bottom() and tg.top() < dg.bottom(),
+      "sits beside the tree view, not under it (tree %s, ribbon %s)" % (tg.getRect(), dg.getRect()))
+check(menu.isVertical() and tab.mode() == "vertical", "switches to the vertical layout")
+check(dock.width() >= 240, "opens at its preferred width, not the minimum (%dpx)" % dock.width())
+def within_bar(w):
+    r = QtCore.QRect(w.mapTo(menu, QtCore.QPoint(0, 0)), w.size())
+    return w.isVisible() and r.right() <= menu.width() and r.left() >= 0
+check(within_bar(menu._combo) and within_bar(menu._search),
+      "workspace and search fit the side panel (combo %s, panel %d)" % (menu._combo.geometry().getRect(), menu.width()))
+check(menu._appBtn.width() >= menu._appBtn.sizeHint().width(), "File button not squeezed")
+check(PARAMS["BaseApp/ModernUI"].d.get("DockArea") == "left", "position remembered")
+pinobj = mw.findChildren(QtCore.QObject, "Combo Viewpin")
+try:
+    pinobj[0].pin(); pinobj[0].pin(); settle(); ok = True
+except Exception as e:
+    ok = False; print("   pin error:", type(e).__name__, e)
+check(bool(pinobj) and ok, "pinning the tree view with the ribbon beside it works")
+check(not menu._minBtn.isVisible(), "auto-hide button hidden when docked at the side")
+view = menu._stack.currentWidget().viewport()
+def inside_width(w):
+    r = QtCore.QRect(w.mapTo(view, QtCore.QPoint(0, 0)), w.size())
+    return w.isVisible() and r.left() >= 0 and r.right() <= view.width()
+vt = [t for s in tab.sections() for t in s._tiles]
+check(all(inside_width(t) for t in vt), "icons wrap inside the side panel (%d/%d, panel %dpx)"
+      % (sum(inside_width(t) for t in vt), len(vt), view.width()))
+check(all(s._caption.isVisible() and s._caption.geometry().top() < min(t.geometry().top() for t in s._tiles)
+          for s in tab.sections()), "panel titles sit above their icons")
+check(dock.height() > 400, "uses the height (%dpx)" % dock.height())
+mw.grab().save(os.path.join(OUT, "ribbon_vertical.png"))
+mw.resizeDocks([dock], [170], QtCore.Qt.Horizontal); settle()
+check(all(inside_width(t) for t in vt), "still wraps when made narrower (%dpx)" % view.width())
+menu.dockRequested.emit("top"); settle()
+mw.resizeDocks([dock], [menu._bar.sizeHint().height() + 140], QtCore.Qt.Vertical); settle()
+check(mw.dockWidgetArea(dock) == QtCore.Qt.TopDockWidgetArea and not menu.isVertical()
+      and tab.mode() == "full", "back to the top: horizontal full ribbon")
+check(all(fully_visible(t) for s in tab.sections() for t in s._tiles), "top again: every tile visible")
+check(PARAMS["BaseApp/ModernUI"].d.get("DockArea") == "top", "top remembered")
+
+sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))
 sys.exit(1 if fails else 0)

@@ -94,6 +94,8 @@ class ModernDock(QtCore.QObject):
         area = mw.dockWidgetArea(self.target)
 
         for dockWid in mw.findChildren(QtWidgets.QDockWidget):
+            # the ribbon can share this side now; it has no collapse helper
+            if dockWid.windowTitle().replace('&', '') == "Modern Menu": continue
             if dockWid.isVisible and (mw.dockWidgetArea(dockWid) is area):
                 if self.autoHide or dockWid.isFloating():
                     self.disableCollapsing(dockWid)
