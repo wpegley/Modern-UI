@@ -62,7 +62,22 @@ class ModernDock(QtCore.QObject):
         self.visible = dock.features()
 
         self.redesignTitlebar(dock)
+        if collapsible(area):
+            wrapNarrow(dock)
         self.collapsedDock(dock, area)
+        # a panel is often created first and docked a moment later (Clipping,
+        # task tools): decide again once it lands on a side
+        dock.dockLocationChanged.connect(self.onArea)
+
+    def onArea(self, area):
+        if self.target.isFloating() or area == QtCore.Qt.NoDockWidgetArea:
+            return
+        if collapsible(area):
+            wrapNarrow(self.target)
+            if self.autoHide:
+                QtCore.QTimer.singleShot(0, lambda: self.collapsedDock(self.target, area))
+        else:
+            self.collapsedDock(self.target, area)      # opens it, normal size
 
     def redesignTitlebar(self, dock):
         btnSize = QtCore.QSize(16, 16)
@@ -139,10 +154,8 @@ class ModernDock(QtCore.QObject):
 
         if source is mw and event.type() == QtCore.QEvent.Type.ChildAdded:
             if isinstance(event.child(), QtWidgets.QDockWidget):
-                for dockWid in mw.findChildren(QtWidgets.QDockWidget):
-                    if not managed(dockWid): continue
-                    object = mw.findChildren(QtCore.QObject, dockWid.objectName()+"pin")
-                    if not object: ModernDock(dockWid)
+                # let the new panel get its name and its side first
+                QtCore.QTimer.singleShot(0, attachNew)
             return True
 
         elif source is self.target:
@@ -259,9 +272,32 @@ def collapsible(area):
     return any(SIDES.get(s.strip()) == area for s in sides)
 
 
+def wrapNarrow(dock):
+    """Let an auto-hide dock be narrower than its contents. A dock can't be
+    smaller than its widget's minimum, so a wide form (FreeCAD's Clipping)
+    kept the whole tab group from collapsing or being dragged narrow. In a
+    scroll area the contents scroll instead."""
+    inner = dock.widget()
+    if inner is None or isinstance(inner, QtWidgets.QScrollArea) or inner.property("mui_wrapped"):
+        return
+    scroll = QtWidgets.QScrollArea()
+    scroll.setObjectName("MUIDockScroll")
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    scroll.setMinimumSize(0, 0)
+    inner.setProperty("mui_wrapped", True)
+    dock.setWidget(scroll)
+    scroll.setWidget(inner)
+
+
 def _pinOf(dock):
-    found = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")
-    return found[0] if found else None
+    """The helper attached to this dock. Matched on the dock itself, not on
+    its name: FreeCAD names some panels only after creating them, so a helper
+    made at creation carried an empty name and could never be found."""
+    for o in mw.findChildren(ModernDock):
+        if o.target is dock:
+            return o
+    return None
 
 
 def _areaDocks(area):
@@ -280,6 +316,7 @@ class TabHover(QtCore.QObject):
         self.setObjectName("MUITabHover")
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self.attach)
+        self._timer.timeout.connect(attachNew)     # panels created later (Clipping...)
         self._timer.start(1000)
         self._closer = QtCore.QTimer(self)
         self._closer.setSingleShot(True)
@@ -334,6 +371,12 @@ class TabHover(QtCore.QObject):
             p = _pinOf(d)
             if p is not None and p.autoHide:
                 p.collapsedDock(d, area)
+
+
+def attachNew():
+    for dockWid in mw.findChildren(QtWidgets.QDockWidget):
+        if managed(dockWid) and _pinOf(dockWid) is None:
+            ModernDock(dockWid)
 
 
 def managed(dock):

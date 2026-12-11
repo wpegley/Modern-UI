@@ -454,6 +454,18 @@ old_hook = sys.excepthook; sys.excepthook = lambda *a: errs.append(a[1])
 app.sendEvent(rs[0], QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
 sys.excepthook = old_hook
 check(not errs, "hovering the right side with a helper-less dock there raises nothing %s" % [str(e) for e in errs])
+# a late, wide tool panel (FreeCAD's Clipping form wants ~450px) joining the tabs
+fat = QtWidgets.QWidget(); fat.setMinimumWidth(450)
+clipd = QtWidgets.QDockWidget("Clipping", mw); clipd.setObjectName("Clipping late"); clipd.setWidget(fat)
+mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, clipd); mw.tabifyDockWidget(rs[0], clipd); clipd.show(); settle()
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(1300, loop.quit); loop.exec(); settle()   # the sweep runs each second
+check(clipd.width() <= 30, "a late wide panel in the tabs still collapses (w %d)" % clipd.width())
+app.sendEvent(clipd, QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
+mw.resizeDocks([clipd], [260], QtCore.Qt.Horizontal); settle()
+check(clipd.width() <= 270, "opened, it can be dragged narrower than its form (w %d)" % clipd.width())
+QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(200, 300)))
+app.sendEvent(clipd, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(700, loop.quit); loop.exec(); settle()
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))
