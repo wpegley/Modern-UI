@@ -559,7 +559,9 @@ def restoreLayout(mw=None):
         return False
     try:
         if geo: mw.restoreGeometry(QtCore.QByteArray.fromHex(geo.encode()))
-        if state: mw.restoreState(QtCore.QByteArray.fromHex(state.encode()))
+        # Dock places are FreeCAD's own job (its saved state knows overlay
+        # panels; Qt's restoreState doesn't and pulled the transparent Tree
+        # view back into a side dock). Only the ribbon's place is ours.
         pins = {o.objectName(): o for o in _pinObjects(mw)}
         for item in filter(None, lp.GetString("OpenWidths", "").split("|")):
             name, _, w = item.rpartition("=")
@@ -595,6 +597,14 @@ def watchClipping(mw):
             return
         try:
             FreeCADGui.runCommand("Std_ToggleClipPlane")
+            # FreeCAD opens it on the left; it belongs on the right with
+            # Report, Selection and Python console
+            for d in mw.findChildren(QtWidgets.QDockWidget):
+                if "clip" in (d.objectName() + d.windowTitle()).lower() and \
+                        not d.isFloating() and \
+                        mw.dockWidgetArea(d) != QtCore.Qt.RightDockWidgetArea:
+                    mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, d)
+                    d.show()
         except Exception as e:
             FreeCAD.Console.PrintWarning("Modern UI: could not open Clipping: %s\n" % e)
     area.subWindowActivated.connect(lambda w: QtCore.QTimer.singleShot(0, lambda: onView(w)))
