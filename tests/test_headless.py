@@ -43,6 +43,7 @@ WB = {
         "File": ["New", "Open", "Save"], "Edit": ["Undo", "Redo"],
         "Clipboard": ["Cut", "Copy", "Paste"],
         "Individual views": ["Isometric", "Front", "Top", "Right"],
+        "Structure": ["Create part", "Create group"], "Help": ["What's this"],
         "Part Design Helper": ["Create body", "Create sketch", "Validate sketch", "Check geometry"],
         "Part Design Modeling": ["Pad", "Revolution", "Additive loft", "Additive pipe", "Additive helix",
                                  "Pocket", "Hole", "Groove", "Subtractive loft", "Subtractive pipe",
@@ -82,6 +83,7 @@ class Param:
     def __init__(self): self.d = {}
     def GetString(self, k, default=""): return self.d.get(k, default)
     def GetInt(self, k, default=0): return self.d.get(k, default)
+    def GetBool(self, k, default=False): return self.d.get(k, default)
     def GetUnsigned(self, k, default=0): return self.d.get(k, default)
     def SetString(self, k, v): self.d[k] = v
 PARAMS = {}
@@ -141,13 +143,14 @@ check(menu._combo.count() == 2, "workspace dropdown lists both workbenches")
 check(menu.currentTitle() == "Part Design", "dropdown follows the active workbench")
 tab = menu.currentTab()
 titles = [s.title() for s in tab.sections()]
-check(titles == ["General", "Helper", "Modeling"], "File/Edit/Clipboard/views merged into General: %s" % titles)
-general = tab.sections()[0]
-gtexts = [a.text() for a in general.actions_()]
-check(all(x in gtexts for x in ("Save", "Undo", "Paste", "Isometric")), "General holds all four toolbars (%d commands)" % len(gtexts))
-check(all(not t.isLarge() for t in general._tiles), "General uses small icons only")
-check(general.overflowCount() == 0, "General shows every command")
-modeling = tab.sections()[2]
+check(titles == ["Helper", "Modeling", "Views"], "workflow order, views last: %s" % titles)
+alltexts = [a.text() for s in tab.sections() for a in s.actions_()]
+check(not any(x in alltexts for x in ("Save", "Undo", "Paste", "What's this")), "keyboard-shortcut commands left out")
+htexts = [a.text() for a in tab.sections()[0].actions_()]
+check(htexts[:3] == ["Create part", "Create group", "Create body"], "Create part sits beside Create body: %s" % htexts[:4])
+views = tab.sections()[2]
+check([a.text() for a in views.actions_()] == ["Isometric", "Front", "Top", "Right"] and all(not t.isLarge() for t in views._tiles), "Views panel: small icons")
+modeling = tab.sections()[1]
 check(len(modeling.actions_()) == 19, "every command in the caption menu")
 check(modeling.overflowCount() > 0, "overflow commands kept out of the tiles (%d)" % modeling.overflowCount())
 check(all(not tb.isVisible() for tb in toolbars.values()), "FreeCAD toolbars hidden")
@@ -290,7 +293,7 @@ check(dock.height() > 400, "uses the height (%dpx)" % dock.height())
 
 # ---- side layout: family blocks, everything visible ---------------------
 fam = {s.title(): len(s.families()) for s in tab.sections()}
-check(fam == {"General": 4, "Helper": 1, "Modeling": 4}, "toolbars split into tool families %s" % fam)
+check(fam == {"Helper": 2, "Modeling": 4, "Views": 1}, "toolbars split into tool families %s" % fam)
 check(all(len(s.blocks()) == len(s.families()) for s in tab.sections()), "one block per family")
 check(all(not t.isVisible() for s in tab.sections() for t in s._tiles), "the top-layout icons are not shown at the side")
 modeling._tiles[0].action().setEnabled(False); modeling._tiles[0].action().setEnabled(True); settle()

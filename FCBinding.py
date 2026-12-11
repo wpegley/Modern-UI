@@ -280,9 +280,14 @@ class ModernMenu(QModernMenu):
 
     # Toolbars that stay out of the ribbon (FreeCAD chrome, not commands)
     SKIP_TOOLBARS = ('Workbench', 'View', 'Macro')
-    # FreeCAD-wide toolbars merged into one compact "General" panel
-    GENERAL_TOOLBARS = ('File', 'Edit', 'Clipboard', 'Structure',
-                        'Individual views', 'Navigation', 'Help')
+    # FreeCAD-wide toolbars whose commands live on keyboard shortcuts (and
+    # in the File button / search): left out of the ribbon by default
+    KEYBOARD_TOOLBARS = ('File', 'Edit', 'Clipboard', 'Navigation', 'Help')
+    # "Create part / group" joins the workbench's first panel, so it sits
+    # beside "Create body" etc. where a model starts
+    START_TOOLBARS = ('Structure',)
+    # standard views: a small panel at the very end
+    LAST_TOOLBARS = ('Individual views',)
 
     def _addToolbar(self, section, toolbar, large=None):
         """Copy one FreeCAD toolbar's commands into a ribbon panel."""
@@ -351,22 +356,34 @@ class ModernMenu(QModernMenu):
         NOR = {"3": 3, "4": 4}.get(p.GetString("NumberOfRows", "3"), 5)
         names = [n for n in workbench.listToolbars() if n not in self.SKIP_TOOLBARS]
 
-        # FreeCAD-wide toolbars (File, Edit, Clipboard, views...) share one
-        # compact GENERAL panel: small icons, no big tiles.
-        general = [n for n in self.GENERAL_TOOLBARS if n in names]
-        if general:
-            section = tab.addSection("General", NOR, maxCols=12)
-            for i, name in enumerate(general):
-                if i: section.addSeparator()
-                self._addToolbar(section, name, large=False)
-            if not section.actions_():
-                tab.removeSection(section)
+        showKeys = p.GetBool("ShowKeyboardToolbars", False)
+        start = [n for n in self.START_TOOLBARS if n in names]
+        last = [n for n in self.LAST_TOOLBARS if n in names]
+        keys = [n for n in self.KEYBOARD_TOOLBARS if n in names]
+        own = [n for n in names if n not in start + last + keys]
 
-        for toolbar in names:
-            if toolbar in general: continue
+        first = True
+        for toolbar in own:
             title = toolbar.replace(tabName + " ", "")
             section = tab.addSection(title, NOR)
+            if first and start:
+                # Create part / group first, then the workbench's own starters
+                for name in start:
+                    self._addToolbar(section, name)
+                    section.addSeparator()
             self._addToolbar(section, toolbar)
+            if not section.actions_():
+                tab.removeSection(section)
+            else:
+                first = False
+        if first and start:          # workbench with no toolbars of its own
+            last = start + last
+        for title, group in (("Views", last), ("General", keys if showKeys else [])):
+            if not group: continue
+            section = tab.addSection(title, NOR, maxCols=12)
+            for i, name in enumerate(group):
+                if i: section.addSeparator()
+                self._addToolbar(section, name, large=False)
             if not section.actions_():
                 tab.removeSection(section)
         self.Enabled[tabName] = True
