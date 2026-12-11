@@ -576,6 +576,81 @@ def restoreLayout(mw=None):
         return False
 
 
+def _flatten(layout, out):
+    """Widgets of a layout in reading order (grid: row by row), descending
+    into nested layouts; spacers dropped."""
+    items = []
+    if isinstance(layout, QtWidgets.QGridLayout):
+        cells = []
+        for i in range(layout.count()):
+            r, c, _rs, _cs = layout.getItemPosition(i)
+            cells.append((r, c, layout.itemAt(i)))
+        items = [it for _r, _c, it in sorted(cells, key=lambda x: (x[0], x[1]))]
+    else:
+        items = [layout.itemAt(i) for i in range(layout.count())]
+    for it in items:
+        if it.widget() is not None:
+            out.append(it.widget())
+        elif it.layout() is not None:
+            _flatten(it.layout(), out)
+    return out
+
+
+def _empty(layout):
+    while layout.count():
+        it = layout.takeAt(0)
+        if it.layout() is not None:
+            _empty(it.layout())
+
+
+def stackVertically(root):
+    """Re-lay a form top to bottom: every box's label, field and button one
+    under the other, so it reads in a narrow side panel. The same widgets
+    are kept (only moved), so they still drive FreeCAD as before."""
+    if root is None or root.property("mui_stacked"):
+        return False
+    boxes = [root] + root.findChildren(QtWidgets.QWidget)
+    for w in boxes:
+        lay = w.layout()
+        if lay is None or (isinstance(lay, QtWidgets.QVBoxLayout) and
+                           all(lay.itemAt(i).layout() is None for i in range(lay.count()))):
+            continue
+        widgets = _flatten(lay, [])
+        if not widgets:
+            continue
+        m = lay.contentsMargins()
+        _empty(lay)                                 # detach, keep the widgets
+        QtWidgets.QWidget().setLayout(lay)          # retire the (empty) layout
+        v = QtWidgets.QVBoxLayout(w)
+        v.setContentsMargins(m.left(), m.top(), m.right(), m.bottom())
+        v.setSpacing(4)
+        for x in widgets:
+            if isinstance(x, (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QComboBox)):
+                x.setMinimumWidth(0)
+                x.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
+                                x.sizePolicy().verticalPolicy())
+            v.addWidget(x)
+        v.addStretch(0) if w is root else None
+    root.setProperty("mui_stacked", True)
+    return True
+
+
+def stackClipping(mw):
+    """Find FreeCAD's Clipping panel and stack it (once)."""
+    if not p.GetBool("ClippingVertical", True):
+        return
+    for d in mw.findChildren(QtWidgets.QDockWidget):
+        if "clip" not in (d.objectName() + d.windowTitle()).lower():
+            continue
+        inner = d.widget()
+        if isinstance(inner, QtWidgets.QScrollArea):     # Modern UI's narrow wrap
+            inner = inner.widget()
+        try:
+            stackVertically(inner)
+        except Exception as e:
+            FreeCAD.Console.PrintWarning("Modern UI: could not stack Clipping: %s\n" % e)
+
+
 def _clippingOpen(mw):
     return any(d.isVisible() and "clip" in (d.objectName() + d.windowTitle()).lower()
                for d in mw.findChildren(QtWidgets.QDockWidget))
@@ -608,3 +683,9 @@ def watchClipping(mw):
         except Exception as e:
             FreeCAD.Console.PrintWarning("Modern UI: could not open Clipping: %s\n" % e)
     area.subWindowActivated.connect(lambda w: QtCore.QTimer.singleShot(0, lambda: onView(w)))
+    # Clipping may also be opened by hand (View > Clipping plane): stack it
+    # whenever it shows up
+    sweep = QtCore.QTimer(mw)
+    sweep.setObjectName("MUIClippingSweep")
+    sweep.timeout.connect(lambda: stackClipping(mw))
+    sweep.start(1000)
