@@ -709,7 +709,23 @@ def watchTasks(mw):
             if d is not None:
                 d.show()
                 d.raise_()
+        elif state["open"] and not busy:
+            QtCore.QTimer.singleShot(0, backToMenu)     # task done: ribbon again
         state["open"] = busy
+
+    def backToMenu():
+        try:
+            if FreeCADGui.Control.activeDialog():
+                return
+        except Exception:
+            return
+        m = mw.findChild(QtWidgets.QDockWidget, "Modern Menu")
+        if m is not None and m.isVisible():
+            m.raise_()
+
+    # switching workbench rebuilds the ribbon and Qt brings another tab
+    # forward: put Modern Menu back on top (once the switch has settled)
+    mw.workbenchActivated.connect(lambda _n: QtCore.QTimer.singleShot(300, backToMenu))
 
     t = QtCore.QTimer(mw)
     t.setObjectName("MUITaskWatch")
