@@ -116,11 +116,10 @@ class ModernDock(QtCore.QObject):
         Icon = QtGui.QIcon(path+'UnPin')
         object.minimizeBtn.setIcon(Icon)
         self.openDock(dock)
-        if dock.minimumWidth() < 300:
-            dock.setMinimumSize(self.orgWidth,0)
-        else:
-            dock.setMinimumSize(0, 0)
-        dock.setMaximumSize(5000, 5000)
+        # pinned open: free to resize both ways (a minimum of the old width
+        # stopped docks on that side from ever getting narrower)
+        dock.setMinimumSize(0, 0)
+        dock.setMaximumSize(16777215, 16777215)
         try: dock.removeEventFilter(object)
         except Exception: pass
         
@@ -145,6 +144,13 @@ class ModernDock(QtCore.QObject):
             return True
 
         elif source is self.target:
+            if event.type() == QtCore.QEvent.Type.Resize:
+                # remember the size the user drags an open dock to
+                if not self.docked and not self.target.isFloating():
+                    s = event.size()
+                    if s.width() > 40: self.orgWidth = s.width()
+                    if s.height() > 40: self.orgHeight = s.height()
+                return False
             if (event.type() == QtCore.QEvent.Type.Enter) or \
                 (self.target.isFloating() and self.docked):
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
@@ -177,7 +183,15 @@ class ModernDock(QtCore.QObject):
         title = dock.windowTitle().replace('&', '')
         object.title.setText(title)
         self.docked = False
-        self.modifyDock(dock, self.orgWidth, self.orgHeight)
+        # Open = resizable. Clamping min/max to the remembered size locked the
+        # whole column (docks on one side share a width) so nothing on that
+        # side could be dragged. Restore the size once, then free it.
+        dock.setMinimumSize(0, 0)
+        dock.setMaximumSize(16777215, 16777215)
+        if getattr(self, "side", False):
+            mw.resizeDocks([dock], [self.orgWidth], QtCore.Qt.Horizontal)
+        elif hasattr(self, "orgHeight"):
+            mw.resizeDocks([dock], [self.orgHeight], QtCore.Qt.Vertical)
 
     def collapsedDock(self, dock, area):
         self.side = False

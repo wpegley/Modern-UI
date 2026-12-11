@@ -834,6 +834,13 @@ class QModernMenu(QtWidgets.QWidget):
                              ("Float", "float")):
             a = dm.addAction(label)
             a.triggered.connect(lambda _=False, w=where: self.dockRequested.emit(w))
+        dm.addSeparator()
+        import FreeCAD
+        prefs = FreeCAD.ParamGet("User parameter:BaseApp/ModernUI")
+        self._clipAct = dm.addAction("Open Clipping with each 3D view")
+        self._clipAct.setCheckable(True)
+        self._clipAct.setChecked(prefs.GetBool("ClippingAtStartup", False))
+        self._clipAct.toggled.connect(lambda on: prefs.SetBool("ClippingAtStartup", on))
         self._dockBtn.setMenu(dm)
         self._dockBtn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
 

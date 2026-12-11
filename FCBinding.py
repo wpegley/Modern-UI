@@ -510,3 +510,30 @@ class run:
                 QtCore.QTimer.singleShot(0, lambda: dock.moveTo(where))
             CollapsDock = p.GetString("CollapsibleDock", "On")
             if CollapsDock == "On": ModernDock.run()
+            watchClipping(mw)
+
+
+def _clippingOpen(mw):
+    return any(d.isVisible() and "clip" in (d.objectName() + d.windowTitle()).lower()
+               for d in mw.findChildren(QtWidgets.QDockWidget))
+
+
+def watchClipping(mw):
+    """Preference "Open Clipping with each 3D view": Clipping needs a 3D view,
+    so it opens when one becomes active rather than at start-up."""
+    area = mw.findChild(QtWidgets.QMdiArea)
+    if area is None:
+        return
+    def onView(win):
+        if win is None or not p.GetBool("ClippingAtStartup", False):
+            return
+        if "View3DInventor" not in type(win.widget()).__name__ and \
+                not hasattr(FreeCADGui.activeView(), "getCameraNode"):
+            return
+        if _clippingOpen(mw):
+            return
+        try:
+            FreeCADGui.runCommand("Std_ToggleClipPlane")
+        except Exception as e:
+            FreeCAD.Console.PrintWarning("Modern UI: could not open Clipping: %s\n" % e)
+    area.subWindowActivated.connect(lambda w: QtCore.QTimer.singleShot(0, lambda: onView(w)))

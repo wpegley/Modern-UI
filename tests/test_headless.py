@@ -84,6 +84,7 @@ class Param:
     def GetString(self, k, default=""): return self.d.get(k, default)
     def GetInt(self, k, default=0): return self.d.get(k, default)
     def GetBool(self, k, default=False): return self.d.get(k, default)
+    def SetBool(self, k, v): self.d[k] = bool(v)
     def GetUnsigned(self, k, default=0): return self.d.get(k, default)
     def SetString(self, k, v): self.d[k] = v
 PARAMS = {}
@@ -280,6 +281,20 @@ try:
 except Exception as e:
     ok = False; print("   pin error:", type(e).__name__, e)
 check(bool(pinobj) and ok, "pinning the tree view with the ribbon beside it works")
+# auto-hide dock opened by hovering, and pinned open: both must stay resizable
+def drag_ok(d):
+    widths = []
+    for w in (330, 190):
+        mw.resizeDocks([d], [w], QtCore.Qt.Horizontal); settle(); widths.append(d.width())
+    return abs(widths[0] - 330) <= 2 and abs(widths[1] - 190) <= 2, widths
+app.sendEvent(tree, QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
+okH, wH = drag_ok(tree)
+check(okH, "a hover-opened dock can be dragged wider and narrower %s" % wH)
+pinobj[0].pin(); settle()
+okP, wP = drag_ok(tree)
+check(okP, "a pinned-open dock can be dragged wider and narrower %s" % wP)
+pinobj[0].pin(); settle()
+mw.resizeDocks([tree], [24], QtCore.Qt.Horizontal); settle()
 check(not menu._minBtn.isVisible(), "auto-hide button hidden when docked at the side")
 view = menu._stack.currentWidget().viewport()
 def inside_width(w):
@@ -348,6 +363,24 @@ check(all(fully_visible(t) for s in tab.sections() for t in s._tiles), "top agai
 check(PARAMS["BaseApp/ModernUI"].d.get("DockArea") == "top", "top remembered")
 
 check(not stray, "no button ever pops up as its own window (%d seen: %s)" % (len(stray), sorted(set(stray))))
+# ---- preference: open Clipping with each 3D view --------------------------
+ran = []
+FreeCADGui.runCommand = lambda c: ran.append(c)
+FreeCADGui.activeView = lambda: types.SimpleNamespace(getCameraNode=lambda: None)
+mdi = QtWidgets.QMdiArea(); mw.setCentralWidget(mdi); FCBinding.watchClipping(mw)
+def newView():
+    sw = mdi.addSubWindow(QtWidgets.QWidget()); sw.show(); mdi.setActiveSubWindow(sw); settle()
+newView()
+check(ran == [], "Clipping stays closed when the preference is off")
+menu._clipAct.setChecked(True)
+check(PARAMS["BaseApp/ModernUI"].d.get("ClippingAtStartup") is True, "Clipping preference saved from the menu")
+newView()
+check(ran == ["Std_ToggleClipPlane"], "Clipping opens with a 3D view when the preference is on %s" % ran)
+clipDock = QtWidgets.QDockWidget("Clipping", mw); clipDock.setObjectName("Clipping")
+mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, clipDock); clipDock.show(); settle()
+newView()
+check(ran == ["Std_ToggleClipPlane"], "an open Clipping panel isn't toggled shut by the next view")
+menu._clipAct.setChecked(False)
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))
