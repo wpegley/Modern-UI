@@ -22,7 +22,7 @@
 
 
 # Contains classes related to the modern menu itself
-from PySide2 import QtCore, QtGui, QtWidgets
+from PySide import QtCore, QtGui, QtWidgets
 from menu.common import createVertLine
 from menu.FileMenu import QFileMenu
 import sys
@@ -74,7 +74,7 @@ class QModernMenu(QtWidgets.QWidget):
         self._helpBtn = QtWidgets.QToolButton()
         self._helpBtn.setAutoRaise(True)
         self._helpBtn.setVisible(False)
-        self._helpBtn.setPopupMode(self._helpBtn.InstantPopup)
+        self._helpBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
 
         # Set up a tab bar widget with buttons on the right edge
         tbLayout = QtWidgets.QGridLayout()
@@ -111,7 +111,7 @@ class QModernMenu(QtWidgets.QWidget):
         if self._tabChanging: return
         if idx == 0:
             # This doesn't return until the menu is closed
-            self._QFileMenu.exec_(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
+            self._QFileMenu.exec(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
             # Now set the tab bar to the previous tab
             self._tabChanging = True
             self._tabBar.setCurrentIndex(self._tabBarIdx)
@@ -181,7 +181,7 @@ class QModernMenu(QtWidgets.QWidget):
         """
         if not self._tabHidden: return
         self._minMenu.setMinimumWidth(self._tabBar.width())
-        self._minMenu.exec_(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
+        self._minMenu.exec(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
 
     def _tabTitleChanged(self, tab, newTitle):
         """
@@ -468,7 +468,7 @@ class QModernSection(QtWidgets.QWidget):
         btn.setIconSize(QtCore.QSize(s, s))
         if full:
             sp = btn.sizePolicy()
-            sp.setVerticalPolicy(sp.Expanding)
+            sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
             btn.setSizePolicy(sp)
 
         # icon
@@ -488,7 +488,7 @@ class QModernSection(QtWidgets.QWidget):
 
         # shortcut
         if shortcut != None:
-            sh = QtWidgets.QShortcut(shortcut, self)
+            sh = QtGui.QShortcut(shortcut, self)
             sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
             self._shortcuts.append(sh)
             self._shortcutAdded.emit()
@@ -546,7 +546,7 @@ class QModernSection(QtWidgets.QWidget):
 
         # shortcut
         if shortcut != None:
-            sh = QtWidgets.QShortcut(shortcut, self)
+            sh = QtGui.QShortcut(shortcut, self)
             sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
             self._shortcuts.append(sh)
             self._shortcutAdded.emit()

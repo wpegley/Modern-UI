@@ -22,7 +22,7 @@
 # ***********************************************************************
 
 import FreeCADGui, FreeCAD
-from PySide2 import QtCore, QtGui, QtWidgets
+from PySide import QtCore, QtGui, QtWidgets
 import os
 
 class Preferences(QtWidgets.QDialog):
@@ -31,7 +31,7 @@ class Preferences(QtWidgets.QDialog):
     """
     actions = {}
     mw = FreeCADGui.getMainWindow()
-    group = QtWidgets.QActionGroup(mw)
+    group = QtGui.QActionGroup(mw)
     p = FreeCAD.ParamGet("User parameter:BaseApp/ModernUI")
     path = os.path.dirname(__file__) + "/Resources/icons/"
 
@@ -248,7 +248,7 @@ class Preferences(QtWidgets.QDialog):
         wbList = FreeCADGui.listWorkbenches()
         for i in wbList:
             if i not in self.actions:
-                action = QtWidgets.QAction(self.group)
+                action = QtGui.QAction(self.group)
                 action.setCheckable(True)
                 action.setText(wbList[i].MenuText)
                 action.setData(i)

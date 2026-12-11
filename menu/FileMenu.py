@@ -28,7 +28,7 @@
 
 import sys
 
-from PySide2 import QtCore, QtGui, QtWidgets
+from PySide import QtCore, QtGui, QtWidgets
 Qt = QtCore.Qt
 
 from menu.common import createButton, createHorzLine
@@ -60,7 +60,7 @@ class QFileMenu(QtWidgets.QMenu):
         # Create a button widget
         btnWidget = QtWidgets.QFrame()
         sp = btnWidget.sizePolicy()
-        sp.setVerticalPolicy(sp.Expanding)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
         btnWidget.setSizePolicy(sp)
         btnWidget.setMinimumHeight(minHeight)
         self._btnLayout = QtWidgets.QVBoxLayout()
@@ -77,7 +77,7 @@ class QFileMenu(QtWidgets.QMenu):
         self._dynContentStack = QtWidgets.QStackedWidget()
         self._dynContentStack.setMinimumWidth(256)
         sp = self._dynContentStack.sizePolicy()
-        sp.setVerticalPolicy(sp.Expanding)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
         self._dynContentStack.setSizePolicy(sp)
         self._dynContentStack.setMinimumHeight(minHeight)
 
@@ -108,7 +108,7 @@ class QFileMenu(QtWidgets.QMenu):
         # Change the button widget bg color
         btnWidget.setAutoFillBackground(True)
         p = btnWidget.palette()
-        p.setColor(p.Window, p.color(p.Base))
+        p.setColor(QtGui.QPalette.ColorRole.Window, p.color(QtGui.QPalette.ColorRole.Base))
         btnWidget.setPalette(p)
 
         # Set the frame styles
@@ -198,7 +198,7 @@ class QFileMenu(QtWidgets.QMenu):
             btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             btn.setShortcut(str(idx))
             sp = btn.sizePolicy()
-            sp.setHorizontalPolicy(sp.Expanding)
+            sp.setHorizontalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
             btn.setSizePolicy(sp)
             btn.clicked.connect(lambda: self._handleRecentFileClick(pth))
 
@@ -234,13 +234,13 @@ class QFileMenu(QtWidgets.QMenu):
         RFLw = QtWidgets.QWidget()
         RFLw.setLayout(RFL)
         sp = RFLw.sizePolicy()
-        sp.setVerticalPolicy(sp.Expanding)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
         RFLw.setSizePolicy(sp)
         
         # Make a label
         label = QtWidgets.QLabel(self._recentFilesText)
         f = label.font()
-        f.setWeight(f.Bold)
+        f.setWeight(QtGui.QFont.Weight.Bold)
         label.setFont(f)
         label.setEnabled(False)
         self._recentFilesLabel = label
@@ -281,7 +281,7 @@ class QFileMenu(QtWidgets.QMenu):
 
         # shortcut stuff
         if shortcut != None:
-            sh = QtWidgets.QShortcut(shortcut, self)
+            sh = QtGui.QShortcut(shortcut, self)
             sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
             self._shortcuts.append(sh)
             self._shortcutAdded.emit()
@@ -300,7 +300,7 @@ class QFileMenu(QtWidgets.QMenu):
         arrowBtn = QtWidgets.QToolButton()
         arrowBtn.setAutoRaise(True)
         sp = arrowBtn.sizePolicy()
-        sp.setVerticalPolicy(sp.Expanding)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
         arrowBtn.setSizePolicy(sp)
         arrowBtn.setArrowType(Qt.RightArrow)
         arrowBtn.setCheckable(True)
@@ -322,7 +322,7 @@ class QFileMenu(QtWidgets.QMenu):
 
         # Do stuff with the shortcut
         if shortcut != None:
-            sh = QtWidgets.QShortcut(shortcut, self)
+            sh = QtGui.QShortcut(shortcut, self)
             sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
             self._shortcuts.append(sh)
             self._shortcutAdded.emit()
@@ -393,13 +393,13 @@ class QFileMenuPanel(QtWidgets.QWidget):
         QtWidgets.QWidget.__init__(self)
 
         sp = self.sizePolicy()
-        sp.setVerticalPolicy(sp.Expanding)
-        sp.setHorizontalPolicy(sp.Expanding)
+        sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
+        sp.setHorizontalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
         self.setSizePolicy(sp)
 
         self._titleLabel = QtWidgets.QLabel(title)
         f = self._titleLabel.font()
-        f.setWeight(f.Bold)
+        f.setWeight(QtGui.QFont.Weight.Bold)
         self._titleLabel.setFont(f)
         self._titleLabel.setEnabled(False)
 
@@ -428,7 +428,7 @@ class QFileMenuPanel(QtWidgets.QWidget):
         btn = createButton(icon, title, handler, shortcut, statusTip, menu)
         self._mainLayout.addWidget(btn)
         if shortcut != None:
-            sh = QtWidgets.QShortcut(shortcut, self)
+            sh = QtGui.QShortcut(shortcut, self)
             sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
             self._shortcuts.append(sh)
             self._shortcutAdded.emit()
