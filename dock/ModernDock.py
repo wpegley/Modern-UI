@@ -281,6 +281,10 @@ def collapsible(area):
     return any(SIDES.get(s.strip()) == area for s in sides)
 
 
+FREECAD_PANELS = ("Tasks", "Combo View", "Model", "Tree view", "Property view", "Report view",
+                  "Python console", "Selection view", "DAG View", "Workbench")
+
+
 def wrapNarrow(dock):
     """Let an auto-hide dock be narrower than its contents. A dock can't be
     smaller than its widget's minimum, so a wide form (FreeCAD's Clipping)
@@ -288,6 +292,11 @@ def wrapNarrow(dock):
     scroll area the contents scroll instead."""
     inner = dock.widget()
     if inner is None or isinstance(inner, QtWidgets.QScrollArea) or inner.property("mui_wrapped"):
+        return
+    # FreeCAD finds its own panels' contents by looking inside the dock
+    # (Tasks most of all: wrapped, no task panel could open - Appearance,
+    # Material... did nothing). Only add-on panels with wide forms are wrapped.
+    if dock.objectName() in FREECAD_PANELS or max(inner.minimumSizeHint().width(), inner.minimumWidth()) <= 160:
         return
     scroll = QtWidgets.QScrollArea()
     scroll.setObjectName("MUIDockScroll")

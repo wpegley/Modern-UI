@@ -689,3 +689,29 @@ def watchClipping(mw):
     sweep.setObjectName("MUIClippingSweep")
     sweep.timeout.connect(lambda: stackClipping(mw))
     sweep.start(1000)
+    watchTasks(mw)
+
+
+def watchTasks(mw):
+    """When a task panel opens (ShowRoom Appearance, a sketch, a pad...),
+    bring the Tasks tab forward: it shares a tab group with Modern Menu,
+    so the panel opened out of sight and the command seemed to do nothing."""
+    state = {"open": False}
+
+    def check():
+        try:
+            busy = bool(FreeCADGui.Control.activeDialog())
+        except Exception:
+            return
+        if busy and not state["open"] and p.GetBool("RaiseTasks", True):
+            d = mw.findChild(QtWidgets.QDockWidget, "Tasks") or \
+                mw.findChild(QtWidgets.QDockWidget, "Combo View")
+            if d is not None:
+                d.show()
+                d.raise_()
+        state["open"] = busy
+
+    t = QtCore.QTimer(mw)
+    t.setObjectName("MUITaskWatch")
+    t.timeout.connect(check)
+    t.start(250)
