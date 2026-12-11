@@ -511,6 +511,54 @@ class run:
             CollapsDock = p.GetString("CollapsibleDock", "On")
             if CollapsDock == "On": ModernDock.run()
             watchClipping(mw)
+            # the saved default layout goes on last, once the docks exist
+            QtCore.QTimer.singleShot(1500, lambda: restoreLayout(mw))
+
+
+LAYOUT = "User parameter:BaseApp/ModernUI/Layout"
+
+
+def _pinObjects(mw):
+    return [o for o in mw.findChildren(QtCore.QObject)
+            if o.objectName().endswith("pin") and hasattr(o, "autoHide") and getattr(o, "target", None)]
+
+
+def saveLayout(mw=None):
+    """Remember the window (size, position, monitor), every dock's place and
+    width, and which docks are pinned open, as the layout to start with."""
+    mw = mw or FreeCADGui.getMainWindow()
+    lp = FreeCAD.ParamGet(LAYOUT)
+    lp.SetString("Geometry", bytes(mw.saveGeometry().toHex()).decode())
+    lp.SetString("State", bytes(mw.saveState().toHex()).decode())
+    pinned = [o.objectName() for o in _pinObjects(mw)
+              if o.autoHide == 0 and mw.dockWidgetArea(o.target) != QtCore.Qt.NoDockWidgetArea]
+    lp.SetString("PinnedOpen", "|".join(pinned))
+    widths = ["%s=%d" % (o.objectName(), o.orgWidth) for o in _pinObjects(mw) if o.orgWidth > 40]
+    lp.SetString("OpenWidths", "|".join(widths))
+    FreeCAD.Console.PrintMessage("Modern UI: layout saved as the default.\n")
+
+
+def restoreLayout(mw=None):
+    mw = mw or FreeCADGui.getMainWindow()
+    lp = FreeCAD.ParamGet(LAYOUT)
+    geo, state = lp.GetString("Geometry", ""), lp.GetString("State", "")
+    if not geo and not state:
+        return False
+    try:
+        if geo: mw.restoreGeometry(QtCore.QByteArray.fromHex(geo.encode()))
+        if state: mw.restoreState(QtCore.QByteArray.fromHex(state.encode()))
+        pins = {o.objectName(): o for o in _pinObjects(mw)}
+        for item in filter(None, lp.GetString("OpenWidths", "").split("|")):
+            name, _, w = item.rpartition("=")
+            if name in pins: pins[name].orgWidth = int(w)
+        for name in filter(None, lp.GetString("PinnedOpen", "").split("|")):
+            o = pins.get(name)
+            if o is not None and o.autoHide == 1:
+                o.pin()                   # same as clicking its pin
+        return True
+    except Exception as e:
+        FreeCAD.Console.PrintWarning("Modern UI: could not restore the layout: %s\n" % e)
+        return False
 
 
 def _clippingOpen(mw):

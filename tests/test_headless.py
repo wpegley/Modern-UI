@@ -105,6 +105,7 @@ FreeCADGui.activeWorkbench = lambda: wbs[state["active"]]
 def activate(k):
     state["active"] = k; wbs[k]._initialise(); sig.workbenchActivated.emit(k)
 FreeCADGui.activateWorkbench = activate
+FreeCAD.Console = types.SimpleNamespace(PrintMessage=lambda m: None, PrintWarning=lambda m: print('WARN', m.strip()), PrintError=lambda m: print('ERR', m.strip()))
 sys.modules["FreeCAD"], sys.modules["FreeCADGui"] = FreeCAD, FreeCADGui
 
 sys.path.insert(0, MUI)
@@ -363,6 +364,22 @@ check(all(fully_visible(t) for s in tab.sections() for t in s._tiles), "top agai
 check(PARAMS["BaseApp/ModernUI"].d.get("DockArea") == "top", "top remembered")
 
 check(not stray, "no button ever pops up as its own window (%d seen: %s)" % (len(stray), sorted(set(stray))))
+# ---- saved default layout --------------------------------------------------
+mw.resize(760, 620); settle()
+mw.resizeDocks([dock], [300], QtCore.Qt.Horizontal) if mw.dockWidgetArea(dock) != QtCore.Qt.TopDockWidgetArea else None
+settle()
+pins = {o.objectName(): o for o in FCBinding._pinObjects(mw)}
+if pins["Combo Viewpin"].autoHide == 1: pins["Combo Viewpin"].pin()
+settle()
+before = (mw.size().width(), mw.size().height(), dock.width(), mw.dockWidgetArea(dock), pins["Combo Viewpin"].autoHide)
+FCBinding.saveLayout(mw)
+mw.resize(520, 430); mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock); settle()
+if pins["Combo Viewpin"].autoHide == 0: pins["Combo Viewpin"].pin()
+settle()
+check(FCBinding.restoreLayout(mw), "the saved layout is restored")
+settle()
+after = (mw.size().width(), mw.size().height(), dock.width(), mw.dockWidgetArea(dock), pins["Combo Viewpin"].autoHide)
+check(after == before, "window size, ribbon place/width and pinned docks come back %s -> %s" % (before, after))
 # ---- preference: open Clipping with each 3D view --------------------------
 ran = []
 FreeCADGui.runCommand = lambda c: ran.append(c)

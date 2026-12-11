@@ -841,6 +841,11 @@ class QModernMenu(QtWidgets.QWidget):
         self._clipAct.setCheckable(True)
         self._clipAct.setChecked(prefs.GetBool("ClippingAtStartup", False))
         self._clipAct.toggled.connect(lambda on: prefs.SetBool("ClippingAtStartup", on))
+        dm.addSeparator()
+        self._layoutAct = dm.addAction("Save this layout as the default")
+        self._layoutAct.setToolTip("Window size and position, dock widths and which "
+                                   "panels stay open: restored every time FreeCAD starts")
+        self._layoutAct.triggered.connect(lambda: __import__("FCBinding").saveLayout())
         self._dockBtn.setMenu(dm)
         self._dockBtn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
 
