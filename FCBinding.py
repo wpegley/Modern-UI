@@ -34,6 +34,26 @@ mw = FreeCADGui.getMainWindow()
 p = FreeCAD.ParamGet("User parameter:BaseApp/ModernUI")
 path = os.path.dirname(__file__) + "/Resources/icons/"
 
+def activeKey():
+    """Registry key of the active workbench, e.g. 'PartDesignWorkbench'.
+
+    Workbench.name() is unsafe here: on a Python workbench it forwards to
+    __Workbench__, which FreeCAD only attaches once the workbench is fully
+    initialised, so it raises AttributeError during start-up. Look the
+    instance up in the registry instead.
+    """
+    wb = FreeCADGui.activeWorkbench()
+    if wb is None:
+        return None
+    for key, inst in FreeCADGui.listWorkbenches().items():
+        if inst is wb:
+            return key
+    try:
+        return wb.name()
+    except Exception:
+        return type(wb).__name__
+
+
 class MenuDock(QtWidgets.QDockWidget):
     """
     Create QDockWidget for ModernMenu.
@@ -149,8 +169,9 @@ class ModernMenu(QModernMenu):
         wb = FreeCADGui.activeWorkbench()
         if wb is None:
             return False
+        active = activeKey()
         for title, key in self.actions.items():
-            if key == wb.name():
+            if key == active:
                 self.setCurrentIndex(self.indexOf(title), emit=False)
                 return True
         return False
@@ -170,7 +191,7 @@ class ModernMenu(QModernMenu):
         if tab is None or tabName not in self.actions:
             return
 
-        if activate and FreeCADGui.activeWorkbench().name() != self.actions[tabName]:
+        if activate and activeKey() != self.actions[tabName]:
             # workbenchActivated fires and calls us again with activate=False
             FreeCADGui.activateWorkbench(self.actions[tabName])
             return
@@ -183,7 +204,14 @@ class ModernMenu(QModernMenu):
 
         self._refreshSearch(workbench)
         if self.Enabled.get(tabName): return
-        if not hasattr(workbench, '__Workbench__'): return
+        if not hasattr(workbench, '__Workbench__'):
+            # Still initialising (start-up): its toolbars don't exist yet.
+            # Retry shortly instead of leaving the ribbon empty.
+            self._retries = getattr(self, '_retries', 0) + 1
+            if self._retries <= 50:
+                QtCore.QTimer.singleShot(100, lambda: self.selectWorkbench(activate=False))
+            return
+        self._retries = 0
 
         NOR = {"3": 3, "4": 4}.get(p.GetString("NumberOfRows", "3"), 5)
         for toolbar in workbench.listToolbars():

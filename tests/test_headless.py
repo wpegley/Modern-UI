@@ -58,9 +58,13 @@ for key, (title, tbs) in WB.items():
 m = mw.menuBar().addMenu("&Edit"); m.addAction(mkaction("Undo")); sub = m.addMenu("Placement"); sub.addAction(mkaction("Align to view"))
 
 class Workbench:
-    __Workbench__ = True
+    """Mimics FreeCAD: name() forwards to __Workbench__, which FreeCAD only
+    attaches after the workbench is initialised. Before that it raises."""
     def __init__(self, key): self.key = key; self.MenuText = WB[key][0]; self.Icon = ""
-    def name(self): return self.key
+    def name(self): return self.__Workbench__.name()
+    def _initialise(self):
+        key = self.key
+        self.__Workbench__ = type("Core", (), {"name": lambda s: key})()
     def listToolbars(self): return list(WB[self.key][1])
     def listMenus(self): return ["&Edit"]
 wbs = {k: Workbench(k) for k in WB}
@@ -80,7 +84,7 @@ FreeCADGui.getMainWindow = lambda: mw
 FreeCADGui.listWorkbenches = lambda: dict(wbs)
 FreeCADGui.activeWorkbench = lambda: wbs[state["active"]]
 def activate(k):
-    state["active"] = k; sig.workbenchActivated.emit(k)
+    state["active"] = k; wbs[k]._initialise(); sig.workbenchActivated.emit(k)
 FreeCADGui.activateWorkbench = activate
 sys.modules["FreeCAD"], sys.modules["FreeCADGui"] = FreeCAD, FreeCADGui
 
@@ -92,11 +96,16 @@ def check(cond, msg):
     print(("PASS " if cond else "FAIL ") + msg)
     if not cond: fails.append(msg)
 
+# Start-up as seen in FreeCAD 26.3: the active workbench is not initialised
+# yet when Modern UI builds, so name() raises; it initialises a moment later.
 FCBinding.run("PartDesignWorkbench")
 dock = mw.findChild(QtWidgets.QDockWidget, "Modern Menu")
-check(dock is not None, "ribbon dock created")
+check(dock is not None, "ribbon dock created while workbench uninitialised")
 menu = dock.widget()
 mw.show(); app.processEvents()
+check(menu.currentTab().sections() == [], "no panels before the workbench initialises")
+QtCore.QTimer.singleShot(150, wbs["PartDesignWorkbench"]._initialise)
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(600, loop.quit); loop.exec()
 
 check(menu._combo.count() == 2, "workspace dropdown lists both workbenches")
 check(menu.currentTitle() == "Part Design", "dropdown follows the active workbench")

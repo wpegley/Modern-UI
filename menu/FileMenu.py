@@ -259,7 +259,7 @@ class QFileMenu(QtWidgets.QMenu):
         w.setLayout(L)
         
         # Remove the old widget
-        if oldWidget != 0: self._dynContentStack.removeWidget(oldWidget)
+        if oldWidget is not None: self._dynContentStack.removeWidget(oldWidget)
         
         # Set the new one in its place
         self._dynContentStack.insertWidget(0, w)
