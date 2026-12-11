@@ -512,7 +512,9 @@ class run:
             if CollapsDock == "On": ModernDock.run()
             watchClipping(mw)
             # the saved default layout goes on last, once the docks exist
-            QtCore.QTimer.singleShot(1500, lambda: restoreLayout(mw))
+            # FreeCAD shows (and may maximize) the window after the modules
+            # load, so wait until it's on screen and settled, then restore
+            restoreWhenShown(mw)
 
 
 LAYOUT = "User parameter:BaseApp/ModernUI/Layout"
@@ -536,6 +538,17 @@ def saveLayout(mw=None):
     widths = ["%s=%d" % (o.objectName(), o.orgWidth) for o in _pinObjects(mw) if o.orgWidth > 40]
     lp.SetString("OpenWidths", "|".join(widths))
     FreeCAD.Console.PrintMessage("Modern UI: layout saved as the default.\n")
+
+
+def restoreWhenShown(mw, tries=[0]):
+    """Restore once the window has been visible for a moment (up to ~30 s)."""
+    if mw.isVisible() and tries[0] >= 0:
+        tries[0] = -1
+        QtCore.QTimer.singleShot(1200, lambda: restoreLayout(mw))
+        return
+    tries[0] += 1
+    if 0 <= tries[0] < 60:
+        QtCore.QTimer.singleShot(500, lambda: restoreWhenShown(mw))
 
 
 def restoreLayout(mw=None):
