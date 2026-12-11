@@ -39,19 +39,103 @@ DARK = {
 }
 
 
+def _param(path):
+    try:
+        import FreeCAD
+        return FreeCAD.ParamGet("User parameter:BaseApp/" + path)
+    except Exception:
+        return None
+
+
+def _sampled_background():
+    """The colour FreeCAD actually paints, stylesheet included.
+
+    QPalette is not enough: FreeCAD themes are stylesheets, and with
+    'FreeCAD Dark' the palette still reports a light window colour.
+    """
+    try:
+        import FreeCADGui
+        mw = FreeCADGui.getMainWindow()
+        bar = mw.menuBar()
+        if bar.isVisible() and bar.width() > 20:
+            img = bar.grab().toImage()
+            return img.pixelColor(img.width() - 4, img.height() // 2)
+    except Exception:
+        pass
+    return None
+
+
+def is_dark():
+    """Decide light/dark the way the user sees FreeCAD.
+
+    1. Modern UI preference 'Theme' (Auto / Light / Dark)
+    2. FreeCAD's theme name (Preferences > General > Theme)
+    3. A pixel of FreeCAD's own menu bar
+    4. Qt palette
+    """
+    p = _param("ModernUI")
+    choice = p.GetString("Theme", "Auto") if p else "Auto"
+    if choice in ("Light", "Dark"):
+        return choice == "Dark"
+    mwp = _param("Preferences/MainWindow")
+    name = (mwp.GetString("Theme", "") if mwp else "").lower()
+    if "dark" in name:
+        return True
+    if "light" in name:
+        return False
+    c = _sampled_background()
+    if c is not None:
+        return c.lightness() < 128
+    pal = QtGui.QGuiApplication.palette()
+    return pal.color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+
+
+def accent():
+    """FreeCAD's theme accent colour (Preferences > General), if set."""
+    p = _param("Preferences/Themes")
+    try:
+        v = p.GetUnsigned("ThemeAccentColor1", 0) if p else 0
+    except Exception:
+        v = 0
+    if not v:
+        return None
+    return "#{:02X}{:02X}{:02X}".format((v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255)
+
+
 def tokens(widget=None):
-    pal = widget.palette() if widget is not None else QtGui.QGuiApplication.palette()
-    dark = pal.color(QtGui.QPalette.ColorRole.Window).lightness() < 128
-    return DARK if dark else LIGHT
+    t = dict(DARK if is_dark() else LIGHT)
+    a = accent()
+    if a:
+        t["accent"] = a
+    return t
 
 
 _ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "Resources", "icons").replace("\\", "/")
 
 
+CURRENT = None   # tokens last applied; popups created later read this
+
+
+def menu_css(t):
+    """Stylesheet set directly on popup menus (they're top-level windows,
+    so FreeCAD's application stylesheet would otherwise win)."""
+    return (
+        "QMenu {{ background: {field}; color: {text}; border: 1px solid {border};"
+        " border-radius: 6px; padding: 4px; }}"
+        "QMenu::item {{ color: {text}; padding: 5px 22px 5px 8px; border-radius: 4px; background: transparent; }}"
+        "QMenu::item:selected {{ background: {hover}; color: {text}; }}"
+        "QMenu::item:disabled {{ color: {caption}; }}"
+        "QMenu::separator {{ height: 1px; background: {border}; margin: 4px 6px; }}"
+        "QAbstractItemView {{ background: {field}; color: {text}; border: 1px solid {border}; outline: 0; }}"
+        "QAbstractItemView::item {{ color: {text}; padding: 3px 6px; }}"
+        "QAbstractItemView::item:selected, QAbstractItemView::item:hover {{ background: {hover}; color: {text}; }}"
+    ).format(**t)
+
+
 def stylesheet(t):
     t = dict(t)
-    t["chevron"] = "{}/ChevronDown_{}.svg".format(_ICONS, "dark" if t is DARK or t["bar"] == DARK["bar"] else "light")
+    t["chevron"] = "{}/ChevronDown_{}.svg".format(_ICONS, "dark" if t["bar"] == DARK["bar"] else "light")
     return """
 #MUIRibbonRoot {{ background: {ribbon}; }}
 #MUIBar {{ background: {bar}; border-bottom: 1px solid {border}; }}

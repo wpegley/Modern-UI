@@ -73,11 +73,19 @@ state = {"active": "PartDesignWorkbench"}
 class Param:
     def __init__(self): self.d = {}
     def GetString(self, k, default=""): return self.d.get(k, default)
-    def GetInt(self, k, default=0): return default
+    def GetInt(self, k, default=0): return self.d.get(k, default)
+    def GetUnsigned(self, k, default=0): return self.d.get(k, default)
     def SetString(self, k, v): self.d[k] = v
+PARAMS = {}
+def ParamGet(path):
+    return PARAMS.setdefault(path.split(":", 1)[-1], Param())
+# The user's real setup: FreeCAD Dark theme (a stylesheet) while the Qt
+# palette stays light, and an accent colour of #00ABFF.
+ParamGet("User parameter:BaseApp/Preferences/MainWindow").d["Theme"] = "FreeCAD Dark"
+ParamGet("User parameter:BaseApp/Preferences/Themes").d["ThemeAccentColor1"] = 11272191
 
 FreeCAD = types.ModuleType("FreeCAD")
-FreeCAD.ParamGet = lambda path: Param()
+FreeCAD.ParamGet = ParamGet
 FreeCAD.openDocument = lambda p: None
 FreeCADGui = types.ModuleType("FreeCADGui")
 FreeCADGui.getMainWindow = lambda: mw
@@ -135,23 +143,85 @@ check(menu.currentTitle() == "Part Design", "dropdown follows outside switch")
 check(len(tab.sections()) == 2, "panels not duplicated on revisit")
 
 # search
+check(menu.ribbonMode() == "full", "opens with full panels (ribbon %dpx)" % menu._stack.height())
 labels = [menu._searchModel.item(i).text() for i in range(menu._searchModel.rowCount())]
 check("Align to view" in labels and "Hole" in labels, "search indexes menus and ribbon (%d commands)" % len(labels))
 menu._search.setText("polar"); menu._runTyped()
 check(fired[-1:] == ["Polar pattern"], "search Enter runs the command")
 
-# collapse
-menu.toggleCollapsed(); app.processEvents()
-check(not menu._stack.isVisible(), "ribbon collapses")
-menu.toggleCollapsed(); app.processEvents()
+# ---- theme follows FreeCAD, not the (light) Qt palette -------------------
+from menu import theme as T
+check(app.palette().color(QtGui.QPalette.ColorRole.Window).lightness() > 128,
+      "precondition: Qt palette is light, like FreeCAD Dark's")
+tk = getattr(menu, "_themeTokens", None) or {}
+check(tk.get("bar") == T.DARK["bar"], "FreeCAD Dark theme gives the dark ribbon")
+check(tk.get("accent", "").upper() == "#00ABFF", "accent taken from FreeCAD (%s)" % tk.get("accent"))
+def contrast(a, b):
+    def L(c):
+        c = QtGui.QColor(c); v = []
+        for x in (c.redF(), c.greenF(), c.blueF()):
+            v.append(x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    l1, l2 = sorted((L(a), L(b)), reverse=True)
+    return (l1 + 0.05) / (l2 + 0.05)
+vp = menu._combo.view().palette()
+cr = contrast(vp.color(QtGui.QPalette.ColorRole.Text), vp.color(QtGui.QPalette.ColorRole.Base))
+check(cr >= 7, "workspace list text readable (contrast %.1f:1)" % cr)
+check(T.CURRENT is not None and "color: %s" % tk.get("text") in modeling._menu.styleSheet(),
+      "panel menus carry their own colours")
 
 os.makedirs(OUT, exist_ok=True)
-mw.grab().save(os.path.join(OUT, "ribbon_light.png"))
-pal = QtGui.QPalette(QtGui.QColor("#2b2b2b"))
-app.setPalette(pal); app.processEvents(); menu.applyTheme(); app.processEvents()
-mw.grab().save(os.path.join(OUT, "ribbon_dark.png"))
+mw.grab().save(os.path.join(OUT, "ribbon_full.png"))
+menu._combo.showPopup(); app.processEvents()
+menu._combo.view().window().grab().save(os.path.join(OUT, "workspace_list.png")); menu._combo.hidePopup()
 modeling._menu.popup(QtCore.QPoint(0, 0)); app.processEvents()
 modeling._menu.grab().save(os.path.join(OUT, "caption_menu.png")); modeling._menu.hide()
+
+# ---- dragging the handle: full -> strip -> bar --------------------------
+barH = menu._bar.sizeHint().height()
+check(menu.minimumSizeHint().height() <= barH, "handle can shrink to the top bar (%dpx)" % barH)
+def drag_to(h):
+    mw.resizeDocks([dock], [h], QtCore.Qt.Vertical); app.processEvents(); app.processEvents()
+    return menu.ribbonMode()
+check(drag_to(barH + 140) == "full", "tall: full panels")
+def fully_visible(w):
+    view = menu._stack.currentWidget().viewport()
+    return w.isVisible() and view.rect().contains(QtCore.QRect(w.mapTo(view, QtCore.QPoint(0, 0)), w.size()))
+check(all(fully_visible(t) for s in tab.sections() for t in s._tiles), "full: every tile visible")
+m = drag_to(barH + 40)
+check(m == "strip", "short: compact icon strip (%s at %dpx)" % (m, menu.height()))
+check(all(not s._caption.isVisible() for s in tab.sections()), "strip hides captions")
+padbtn = [t for t in modeling._tiles if t.action().text() == "Pad"][0]
+check(padbtn.toolButtonStyle() == QtCore.Qt.ToolButtonIconOnly, "strip tiles are icon-only")
+def on_screen(w):
+    """The tile's whole rectangle lies inside the visible ribbon."""
+    view = menu._stack.currentWidget().viewport()
+    r = QtCore.QRect(w.mapTo(view, QtCore.QPoint(0, 0)), w.size())
+    return w.isVisible() and view.rect().contains(r)
+seen = [t for s in tab.sections() for t in s._tiles]
+check(all(on_screen(t) for t in seen),
+      "every strip tile is actually visible (%d/%d)" % (sum(on_screen(t) for t in seen), len(seen)))
+mw.grab().save(os.path.join(OUT, "ribbon_strip.png"))
+m = drag_to(barH + 4)
+check(m == "bar" and not menu._stack.isVisible(), "shortest: top bar only (%s)" % m)
+check(drag_to(barH + 140) == "full" and menu._stack.isVisible(), "drag back: full again")
+check(padbtn.toolButtonStyle() == QtCore.Qt.ToolButtonTextUnderIcon, "labels come back")
+
+# ---- auto-hide ----------------------------------------------------------
+menu.toggleCollapsed(); app.processEvents()
+check(menu.isAutoHide(), "auto-hide on")
+check(dock.maximumHeight() <= barH + 4, "dock folds to the top bar (%d)" % dock.maximumHeight())
+check(PARAMS["BaseApp/ModernUI"].d.get("AutoHide") == "On", "auto-hide remembered")
+menu.showPeek(); app.processEvents()
+check(menu.isPeeking() and menu._stack.isVisible(), "hover slides the ribbon out")
+mw.grab().save(os.path.join(OUT, "ribbon_autohide_bar.png"))
+QtGui.QCursor.setPos(5000, 5000)
+for _ in range(4): menu._checkPeek()
+check(not menu.isPeeking(), "ribbon slides away when the mouse leaves")
+menu.toggleCollapsed(); app.processEvents(); app.processEvents()
+check(not menu.isAutoHide() and menu._stack.isVisible() and menu._stack.parentWidget() is not menu._peek,
+      "pinning puts the ribbon back")
+check(dock.maximumHeight() > 1000, "dock can grow again")
 
 print("PySide", PySide6.__version__, "| failures:", len(fails))
 sys.exit(1 if fails else 0)
