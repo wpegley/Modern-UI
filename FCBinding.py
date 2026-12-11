@@ -61,10 +61,15 @@ class ModernMenu(QModernMenu):
         """
         Constructor
         """
-        icon = QtGui.QIcon(path + 'ModernUI')
+        icon = QtGui.QIcon(path + 'ModernUI.svg')
         super(ModernMenu, self).__init__(icon, 'Modern UI')
-        self._tabBar.currentChanged.connect(self.selectWorkbench)
+        self.actions = {}
+        self.Enabled = {}
         self.createModernMenu()
+        self.workspaceChanged.connect(self.selectWorkbench)
+        # Follow workbench switches made elsewhere (Python, other addons)
+        mw.workbenchActivated.connect(self._onWorkbenchActivated)
+        self._syncToActive()
         self.selectWorkbench()
 
     def createModernMenu(self):
@@ -135,70 +140,94 @@ class ModernMenu(QModernMenu):
     def open_donation(self):
         webbrowser.open('https://www.patreon.com/HakanSeven12')
 
-    def selectWorkbench(self):
-        """
-        Import selected workbench toolbars to ModernMenu section.
-        """
-        # Get selected tab
-        Defaults = ['Workbench', 'View', 'Macro']
-        show = ['File', 'Structure']
+    # Toolbars that stay out of the ribbon (FreeCAD chrome, not commands)
+    SKIP_TOOLBARS = ('Workbench', 'View', 'Macro')
+    KEEP_VISIBLE = ("draft_status_scale_widget", "draft_snap_widget")
 
-        index = self._tabBar.currentIndex()
-        tabName = self._tabBar.tabText(index)
-        tab = self._tabs[index]
+    def _syncToActive(self):
+        """Point the workspace dropdown at FreeCAD's active workbench."""
+        wb = FreeCADGui.activeWorkbench()
+        if wb is None:
+            return False
+        for title, key in self.actions.items():
+            if key == wb.name():
+                self.setCurrentIndex(self.indexOf(title), emit=False)
+                return True
+        return False
 
-        # Activate selected workbench
-        tabName = tabName.replace('&', '')
-        if tabName == 'Modern UI': return
-        FreeCADGui.activateWorkbench(self.actions[tabName])
+    def _onWorkbenchActivated(self, name):
+        for title, key in self.actions.items():
+            if key == name:
+                if self.currentTitle() != title:
+                    self.setCurrentIndex(self.indexOf(title), emit=False)
+                self.selectWorkbench(activate=False)
+                return
+
+    def selectWorkbench(self, index=None, activate=True):
+        """Activate the chosen workbench and move its toolbars into the ribbon."""
+        tabName = self.currentTitle().replace('&', '')
+        tab = self.currentTab()
+        if tab is None or tabName not in self.actions:
+            return
+
+        if activate and FreeCADGui.activeWorkbench().name() != self.actions[tabName]:
+            # workbenchActivated fires and calls us again with activate=False
+            FreeCADGui.activateWorkbench(self.actions[tabName])
+            return
         workbench = FreeCADGui.activeWorkbench()
 
-        # Hide selected workbench toolbars
-        #mw.menuBar().hide()
         self.createFileMenu()
         for tbb in mw.findChildren(QtWidgets.QToolBar):
-            if tbb.objectName() in ["draft_status_scale_widget", "draft_snap_widget"]: continue
+            if tbb.objectName() in self.KEEP_VISIBLE: continue
             tbb.hide()
 
-        # Import active workbench toolbars to menu sections
-        NORParam = p.GetString("NumberOfRows", "3")
-        if NORParam == "3":
-            NOR = 3
-        elif NORParam == "4":
-            NOR = 4
-        else:
-            NOR = 5
+        self._refreshSearch(workbench)
+        if self.Enabled.get(tabName): return
+        if not hasattr(workbench, '__Workbench__'): return
 
-        if self.Enabled[tabName]: return
-        if not hasattr(workbench,'__Workbench__'): return
+        NOR = {"3": 3, "4": 4}.get(p.GetString("NumberOfRows", "3"), 5)
         for toolbar in workbench.listToolbars():
-            if toolbar in Defaults: continue
-            section = tab.addSection(toolbar.replace(tabName+" ", "").capitalize(), NOR)
-
-            # Import toolbars buttons to menu buttons
+            if toolbar in self.SKIP_TOOLBARS: continue
             TB = mw.findChildren(QtWidgets.QToolBar, toolbar)
-            for button in TB[0].findChildren(QtWidgets.QToolButton):
-                if button.text() == '': continue
-                action = button.defaultAction()
-
-                sizeParam = p.GetString("IconSize", "Small")
-                if sizeParam == "Small":
-                    size=False
-                else:
-                    size=True
-
-                btn = section.addButton(full=size, menu=button.menu())
-                btn.setDefaultAction(action)
-
-                styleParam = p.GetString("IconStyle", "Icon and text")
-                if styleParam == "Text":
-                    btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
-
-                elif styleParam == "Icon" or toolbar in show:
-                    btn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+            if not TB: continue
+            title = toolbar.replace(tabName + " ", "")
+            section = None
+            for action in TB[0].actions():
+                if action.isSeparator():
+                    if section is not None: section.addSeparator()
+                    continue
+                if not action.text():
+                    continue
+                if isinstance(action, QtWidgets.QWidgetAction):
+                    continue
+                if section is None:
+                    section = tab.addSection(title, NOR)
+                btn = TB[0].widgetForAction(action)
+                menu = btn.menu() if isinstance(btn, QtWidgets.QToolButton) else None
+                section.addAction(action, menu=menu)
 
         self.Enabled[tabName] = True
 
+    def _refreshSearch(self, workbench):
+        """Index every command FreeCAD knows about for the search box."""
+        found = []
+        def walk(menu, prefix):
+            for a in menu.actions():
+                if a.isSeparator(): continue
+                label = a.text().replace('&', '')
+                if a.menu() is not None:
+                    walk(a.menu(), prefix + label + " › ")
+                elif label:
+                    found.append((label, a))
+        for top in mw.menuBar().actions():
+            if top.menu() is not None:
+                walk(top.menu(), "")
+        for tb in mw.findChildren(QtWidgets.QToolBar):
+            for a in tb.actions():
+                label = a.text().replace('&', '')
+                if label and not a.isSeparator() and a.menu() is None:
+                    found.append((label, a))
+        self.setSearchActions(found)
     def getParameters(self):
         """
         Get saved parameters.

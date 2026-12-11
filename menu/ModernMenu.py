@@ -1,588 +1,483 @@
 # ************************************************************************
-# *                                                                      *
-# * PyQtRibbon: a ribbon library for PyQt                                *
-# * Copyright (C) 2014 RoadrunnerWMC                                     *
-# *                                                                      *
-# * This file is part of PyQtRibbon.                                     *
-# *                                                                      *
-# * PyQtRibbon is free software: you can redistribute it and/or modify   *
-# * it under the terms of the GNU General Public License as published by *
-# * the Free Software Foundation, either version 3 of the License, or    *
-# * (at your option) any later version.                                  *
-# *                                                                      *
-# * PyQtRibbon is distributed in the hope that it will be useful,        *
-# * but WITHOUT ANY WARRANTY; without even the implied warranty of       *
-# * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the        *
-# * GNU General Public License for more details.                         *
-# *                                                                      *
-# * You should have received a copy of the GNU General Public License    *
-# * along with PyQtRibbon.  If not, see <http://www.gnu.org/licenses/>.  *
-# *                                                                      *
+# * Modern UI ribbon for FreeCAD 26.3                                    *
+# * Originally based on PyQtRibbon (C) 2014 RoadrunnerWMC, GPL v3+.      *
+# * Rebuilt in a Fusion/ANSYS-style layout: workspace dropdown, labelled *
+# * command panels with overflow menus, command search, light/dark theme.*
 # ************************************************************************
+"""The ribbon widget.
 
+Layout:
 
-# Contains classes related to the modern menu itself
+    [ App ▾ ] WORKSPACE [ Part Design      ▾ ]          [ Search commands… ] [^]
+    ---------------------------------------------------------------------------
+    [big][big] ▫▫▫  |  [big] ▫▫▫ ▫▫▫  |  ...
+        SKETCH ▾    |     CREATE ▾    |
+
+Every panel caption is a dropdown listing every command of that panel, so
+commands that don't fit are still one click away.
+"""
+
 from PySide import QtCore, QtGui, QtWidgets
-from menu.common import createVertLine
 from menu.FileMenu import QFileMenu
-import sys
+from menu import theme
 
 Qt = QtCore.Qt
 
-class QModernMenu(QtWidgets.QWidget):
+LARGE_ICON = 32
+SMALL_ICON = 20
+LARGE_WIDTH = 68         # px, Fusion-like fixed tile width
+MAX_LARGE = 2            # large tiles per panel, the rest are compact
+MAX_SMALL_COLS = 4       # compact columns per panel before overflow
+
+
+def _tooltip(action):
+    """Rich tooltip: bold name, description, shortcut."""
+    name = action.text().replace("&", "")
+    tip = action.statusTip() or action.toolTip() or ""
+    if tip.replace("&", "") == name:
+        tip = ""
+    sc = action.shortcut().toString(QtGui.QKeySequence.SequenceFormat.NativeText)
+    html = "<b>{}</b>".format(_esc(name))
+    if sc:
+        html += "&nbsp;&nbsp;<span style='color:gray'>{}</span>".format(_esc(sc))
+    if tip:
+        html += "<br/>" + _esc(tip)
+    return "<div style='max-width:320px'>{}</div>".format(html)
+
+
+def _wrap2(text, fm, width):
+    """Fusion-style tile label: up to two lines, second line elided."""
+    if fm.horizontalAdvance(text) <= width:
+        return text
+    words = text.split()
+    line1 = ""
+    while words:
+        trial = (line1 + " " + words[0]).strip()
+        if fm.horizontalAdvance(trial) > width and line1:
+            break
+        line1 = trial
+        words.pop(0)
+    line1 = fm.elidedText(line1, Qt.ElideRight, width)
+    if not words:
+        return line1
+    return line1 + "\n" + fm.elidedText(" ".join(words), Qt.ElideRight, width)
+
+
+def _esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class RibbonButton(QtWidgets.QToolButton):
+    """A button that mirrors a FreeCAD QAction without touching the action.
+
+    setDefaultAction() would show the action's full text, and changing that
+    text would rename the command everywhere in FreeCAD. This button keeps
+    its own (elided) label and follows the action's icon, enabled and
+    checked state.
     """
-    A widget that acts like a standard modern menu
-    """
-    
-    _helpMenu = None
-    _helpIcon = None
-    _tabs = [None]
-    _tabBarIdx = 1
-    _tabChanging = False
-    _tabHidden = False
-    
-    def __init__(self, icon, project):
-        """
-        Initialize the QModernMenu
-        """
-        QtWidgets.QWidget.__init__(self)
-        self.setFocusPolicy(Qt.ClickFocus)
 
-        # Create a tab bar
-        self._tabBar = QtWidgets.QTabBar()
-        #self._tabBar.setMovable(True)
-        self._tabBar.setExpanding(False)
-        self._tabBar.currentChanged.connect(self._currentTabChanged)
-        self._tabBar.mousePressEvent = self._handleTabBarClick
-
-        # Create a widget stack
-        self._stack = QtWidgets.QStackedWidget(self)
-
-        # Create a file menu
-        self._QFileMenu = QFileMenu()
-
-        # Create a minimize button
-        self._minBtn = QtWidgets.QToolButton()
-        self._minBtn.setAutoRaise(True)
-        self._minBtn.setArrowType(Qt.UpArrow)
-        self._minBtn.clicked.connect(self._handleMinBtnClick)
-
-        # Create a menu for when the QModernMenu is minimized
-        self._minMenu = QtWidgets.QMenu()
-
-        # Create a help button
-        self._helpBtn = QtWidgets.QToolButton()
-        self._helpBtn.setAutoRaise(True)
-        self._helpBtn.setVisible(False)
-        self._helpBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-
-        # Set up a tab bar widget with buttons on the right edge
-        tbLayout = QtWidgets.QGridLayout()
-        tbLayout.setContentsMargins(0, 0, 0, 0)
-        tbLayout.setSpacing(0)
-        tbLayout.addWidget(self._tabBar,  0, 0)
-        tbLayout.addWidget(self._minBtn,  0, 1)
-        tbLayout.addWidget(self._helpBtn, 0, 2)
-        tbLayout.setColumnStretch(0, 1)
-        tbWidget = QtWidgets.QWidget()
-        tbWidget.setLayout(tbLayout)
-        tbWidget.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        self._tabBar.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        self._tabLayerWidget = tbWidget
-
-        # Set up a layout
-        self._mainLayout = QtWidgets.QGridLayout()
-        self._mainLayout.addWidget(tbWidget, 0, 0)
-        self._mainLayout.addWidget(self._stack, 1, 0)
-        self._mainLayout.setRowStretch(1, 1)
-        self._mainLayout.setSpacing(0)
-        self._mainLayout.setContentsMargins(0,0,0,0)
-        self.setLayout(self._mainLayout)
-
-        # Add a File tab
-        self._tabChanging = True
-        self._tabBar.addTab( icon, project)
-        self._tabChanging = False
-
-    def _currentTabChanged(self, idx):
-        """
-        Handle the user changing the current tab
-        """
-        if self._tabChanging: return
-        if idx == 0:
-            # This doesn't return until the menu is closed
-            self._QFileMenu.exec(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
-            # Now set the tab bar to the previous tab
-            self._tabChanging = True
-            self._tabBar.setCurrentIndex(self._tabBarIdx)
-            self._tabChanging = False
+    def __init__(self, action, large, menu=None, parent=None):
+        super().__init__(parent)
+        self._action = action
+        self._large = large
+        self.setProperty("mui_large", "true" if large else "false")
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        s = LARGE_ICON if large else SMALL_ICON
+        self.setIconSize(QtCore.QSize(s, s))
+        if large:
+            self.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            self.setFixedWidth(LARGE_WIDTH)
+            self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,
+                               QtWidgets.QSizePolicy.Policy.Expanding)
         else:
-            self._stack.setCurrentIndex(idx - 1)
-            self._tabBarIdx = idx
+            self.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            self.setFixedSize(SMALL_ICON + 10, SMALL_ICON + 10)
+        sub = menu or action.menu()
+        if sub is not None:
+            self.setMenu(sub)
+            self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.clicked.connect(self._trigger)
+        action.changed.connect(self._sync)
+        self._sync()
 
-    def _handleMinBtnClick(self):
-        """
-        Handle the user clicking the minimize/pin button
-        """
-        if self._tabHidden:
-            # The user clicked the button in its "maximize QModernMenu" state
-            self._tabHidden = False
-            self._minBtn.setArrowType(Qt.UpArrow)
+    def action(self):
+        return self._action
 
-            # Change the layout stuff
-            self._minMenuLayout.removeWidget(self._stack)
-            self._mainLayout.addWidget(self._stack, 1, 0)
-        else:
-            # The user clicked the button in its "minimize QModernMenu" state
-            self._tabHidden = True
-            self._minBtn.setArrowType(Qt.DownArrow)
-            self._tabBar.setCurrentIndex(-1)
+    def _trigger(self):
+        a = self._action
+        if a is not None and a.isEnabled():
+            a.trigger()
+        self._sync()
 
-            # Change the layout stuff
-            self._mainLayout.removeWidget(self._stack)
-
-            self._minMenuLayout = QtWidgets.QHBoxLayout()
-            self._minMenuLayout.setSpacing(0)
-            self._minMenuLayout.setContentsMargins(0,0,0,0)
-            self._minMenuLayout.addWidget(self._stack)
-            w = QtWidgets.QWidget()
-            w.setLayout(self._minMenuLayout)
-            wa = QtWidgets.QWidgetAction(None)
-            wa.setDefaultWidget(w)
-            self._minMenu.clear()
-            self._minMenu.addAction(wa)
-            self._widgetAction = wa # prevents bugs
-
-    def _handleTabBarClick(self, event):
-        """
-        Handle the user clicking the tab bar
-        """
-        if self._tabChanging: return
-        QtWidgets.QTabBar.mousePressEvent(self._tabBar, event)
-        if self._tabHidden: self._showTabMenu()
-
-    def _handleShortcutAdded(self):
-        """
-        Handle a shortcut being added to a QModernSection
-        """
-        for tab in self._tabs:
-            if tab == None: continue
-            for sh in tab._shortcuts():
-                sh.setParent(self)
-
-        if self._QFileMenu != None:
-            for sh in self._QFileMenu._shortcuts:
-                sh.setParent(self)
-
-    def _showTabMenu(self):
-        """
-        Display the menu containing the tab content
-        If the modern menu is not minimized, does nothing
-        """
-        if not self._tabHidden: return
-        self._minMenu.setMinimumWidth(self._tabBar.width())
-        self._minMenu.exec(self._tabBar.mapToGlobal(QtCore.QPoint(0, self._tabBar.height())))
-
-    def _tabTitleChanged(self, tab, newTitle):
-        """
-        Handle the title of a tab being changed
-        """
-        try: idx = self.tabs.index(tab)
-        except: return
-        self.tabBar.setTabText(idx, newTitle)
-
-    def addTab(self, icon, title):
-        """
-        Add a tab to the end of the modern menu
-        """
-        tab = QModernTab(title)
-        self._tabs.append(tab)
-        self._tabBar.addTab(icon, title)
-        tab._titleChanged.connect(self._tabTitleChanged)
-        tab._shortcutAdded.connect(self._handleShortcutAdded)
-        #self._handleShortcutAdded()
-
-        scrl = QtWidgets.QScrollArea()
-        scrl.setFrameStyle(QtWidgets.QFrame.NoFrame)
-        scrl.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scrl.setWidget(tab)
-        scrl.setWidgetResizable(True)
-        self._stack.addWidget(scrl)
-
-        if len(self._tabs) == 2:
-            self._tabChanging = True
-            self._tabBar.setCurrentIndex(1)
-            self._tabChanging = False
-            self._stack.setCurrentIndex(0)
-        return tab
-
-    def helpIcon(self):
-        """
-        Return the help button icon
-        """
-        return self._helpIcon
-
-    def helpMenu(self):
-        """
-        Return the help menu
-        """
-        return self._helpMenu
-
-    def fileMenu(self):
-        """
-        Return the file menu
-        """
-        return self._QFileMenu
-
-    def fileTitle(self):
-        """
-        Return the title of the File tab
-        """
-        return str(self._tabBar.tabText(0))
-
-    def setFileMenu(self, menu):
-        """
-        Sets the file menu
-        """
-        self._QFileMenu = menu
-        self._QFileMenu._shortcutAdded.connect(self._handleShortcutAdded)
-        self._handleShortcutAdded()
-
-    def setFileTitle(self, title):
-        """
-        Set the title of the File tab
-        """
-        self._tabBar.setTabText(0, title)
-
-    def setHelpIcon(self, icon):
-        """
-        Set the help button icon
-        """
-        self._helpIcon = icon
-        self._helpBtn.setIcon(icon)
-
-    def setHelpMenu(self, menu):
-        """
-        Set the help menu
-        """
-        self._helpMenu = menu
-        self._helpBtn.setVisible(True)
-        self._helpBtn.setMenu(menu)
-
-        # Attempt to remove the down arrow
-        #option = QtWidgets.QStyleOptionToolButton()
-        #self._helpBtn.initStyleOption(option)
-        #option.features |= QtWidgets.QStyleOptionToolButton.MenuButtonPopup
-        #self._helpBtn.seyStyleOption(option)
-
-
-
-
-
-
-
-
-
-
-class QModernTab(QtWidgets.QWidget):
-    """
-    A widget that acts like a standard modern menu tab content area
-    """
-
-    _orientation = Qt.Horizontal
-    _sections = []
-    _shortcutAdded = QtCore.Signal()
-    _title = ''
-    _titleChanged = QtCore.Signal()
-    
-    def __init__(self, title):
-        """
-        Initialize the QModernTab
-        """
-        QtWidgets.QWidget.__init__(self)
-
-        self._title = title
-
-        self._mainLayout = QtWidgets.QHBoxLayout()
-        self._mainLayout.setContentsMargins(4, 4, 4, 4)
-        self.setLayout(self._mainLayout)
-
-    def _handleShortcutAdded(self):
-        """
-        Alerts the QModernMenu associated with this QModernTab that a
-        shortcut has been added
-        """
-        self._shortcutAdded.emit()
-
-    def _regenerateLayout(self):
-        """
-        Regenerates the layout
-        """
-        pass
-
-    def _shortcuts(self):
-        """
-        Return all shortcuts of the current QModernSections
-        """
-        shortcuts = []
-        for sect in self._sections:
-            for sh in sect._shortcuts: shortcuts.append(sh)
-        return shortcuts
-
-    def addSection(self, title, numRow):
-        """
-        Add a QModernSection to the end
-        """
-        section = QModernSection(title, numRow)
-        self._sections.append(section)
-
-        section._shortcutAdded.connect(self._handleShortcutAdded)
-        #self._handleShortcutAdded()
-
-        vline = createVertLine()
-        vline.setEnabled(True)
-
-        c = self._mainLayout.count()
-        if c != 0: self._mainLayout.takeAt(c-1)
-        self._mainLayout.addWidget(section)
-        self._mainLayout.addWidget(vline)
-        self._mainLayout.addStretch(1)
-        
-
-        return section
-
-    def orientation(self):
-        """
-        Return the orientation that will be used for
-        arranging small buttons
-        """
-        return self._orientation
-
-    def setOrientation(self, orientation):
-        """
-        Set the orientation that will be used for
-        arranging small buttons
-        """
-        self._orientation = orientation
-        self._regenerateLayout()
-
-    def setTitle(self, title):
-        """
-        Set the title
-        """
-        self._title = title
-        self._titleChanged.emit(self, title)
-
-    def title(self):
-        """
-        Return the title
-        """
-        return self._title
-
-
-
-
-
-
-
-
+    def _sync(self):
+        a = self._action
+        try:
+            self.setIcon(a.icon())
+            self.setEnabled(a.isEnabled())
+            self.setVisible(a.isVisible())
+            self.setCheckable(a.isCheckable())
+            if a.isCheckable():
+                self.setChecked(a.isChecked())
+            self.setToolTip(_tooltip(a))
+            self.setStatusTip(a.statusTip())
+            if self._large:
+                self.setText(_wrap2(a.text().replace("&", ""), self.fontMetrics(), LARGE_WIDTH - 6))
+        except RuntimeError:
+            # the C++ action was deleted (workbench reloaded)
+            self._action = None
+            self.setEnabled(False)
 
 
 class QModernSection(QtWidgets.QWidget):
-    """
-    A widget that acts like a modern menu tab shortcut container
-    """
-    
-    _widgetRow = 0
-    _widgetCol = 0
-    _shortcutAdded = QtCore.Signal()
-    _shortcuts = []
-    _rowNum = 3
-    
-    def __init__(self, title, numRow):
-        """
-        Initialize the QModernSection
-        """
-        QtWidgets.QWidget.__init__(self)
+    """A ribbon panel: tiles on top, a caption dropdown underneath."""
 
-        # self._mainLayout is inside masterLayout
-        # so that changes to self._mainLayout won't
-        # affect self._titleLabel
+    def __init__(self, title, numRow=3):
+        super().__init__()
+        self.setObjectName("MUIPanel")
+        self._rows = max(2, int(numRow))
+        self._title = title
+        self._actions = []
+        self._large = 0
+        self._col = 0
+        self._row = 0
+        self._shortcuts = []
 
-        self._rowNum = numRow
+        self._grid = QtWidgets.QGridLayout()
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(2)
+        self._grid.setVerticalSpacing(1)
 
-        self._mainLayout = QtWidgets.QGridLayout()
-        self._mainLayout.setContentsMargins(0, 0, 0, 0)
-        self._mainLayout.setSpacing(0)
+        self._menu = QtWidgets.QMenu(self)
+        self._menu.setObjectName("MUIMenu")
+        self._menu.setToolTipsVisible(True)
 
-        masterLayout = QtWidgets.QVBoxLayout()
-        masterLayout.setContentsMargins(0, 0, 0, 0)
-        masterLayout.setSpacing(0)
-        self.groupBox = QtWidgets.QGroupBox(title)
-        self.groupBox.setLayout(self._mainLayout)
-        masterLayout.addWidget(self.groupBox)
-        self.setLayout(masterLayout)
+        self._caption = QtWidgets.QToolButton()
+        self._caption.setObjectName("MUICaption")
+        self._caption.setText(title.upper() + "  ▾")
+        self._caption.setMenu(self._menu)
+        self._caption.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._caption.setAutoRaise(True)
+        self._caption.setFocusPolicy(Qt.NoFocus)
+        self._caption.setToolTip("All {} commands".format(title))
 
-    def _addWidget(self, widget, full=True):
-        """
-        Add a widget to the end
-        """
-        # "full" is a bool specifying if this widget
-        # should span all 3 layout rows or not.
-
-        rowspan = self._rowNum if full else 1
-        if full and (self._widgetRow in [1, self._rowNum-1]):
-            self._widgetRow = 0
-            self._widgetCol += 1
-        self._mainLayout.addWidget(widget, self._widgetRow, self._widgetCol, rowspan, 1)
-        if full:
-            self._widgetRow = 0
-            self._widgetCol += 1
-        else:
-            self._widgetRow += 1
-            if self._widgetRow == self._rowNum:
-                self._widgetRow = 0
-                self._widgetCol += 1
-
-    def _handleShortcut(self, button):
-        """
-        Handles the user clicking a shortcut
-        """
-        button.click()
-
-    def addCustomWidget(self, widget, full=True):
-        """
-        Add a custom widget to the end
-        """
-        self._addWidget(widget, full)
-
-    def addButton(self, full=False, icon=None, title=None, handler=None, shortcut=None, statusTip=None, menu=None):
-        """
-        Add a button to the end
-        """
-        btn = QtWidgets.QToolButton()
-        btn.setAutoRaise(True)
-
-        # full
-        s = 32 if full else 16
-        btn.setIconSize(QtCore.QSize(s, s))
-        if full:
-            sp = btn.sizePolicy()
-            sp.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
-            btn.setSizePolicy(sp)
-
-        # icon
-        if icon != None:
-            icon = QtGui.QIcon(icon)
-            btn.setIcon(icon)
-
-        # title
-        if title != None:
-            btn.setText(title)
-        if full: btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        else: btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-
-        # handler
-        if handler != None:
-            btn.clicked.connect(handler)
-
-        # shortcut
-        if shortcut != None:
-            sh = QtGui.QShortcut(shortcut, self)
-            sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
-            self._shortcuts.append(sh)
-            self._shortcutAdded.emit()
-
-        # statusTip
-        if statusTip != None:
-            btn.setStatusTip(statusTip)
-
-        # menu
-        if menu != None:
-            btn.setMenu(menu)
-            btn.setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
-
-        self._addWidget(btn, full)
-        return btn
-
-    def addSmallButton(self, icon=None, title='', handler=None, shortcut=None, statusTip=None):
-        """
-        Add a small button to the end
-        """
-        return self.addButton(False, icon, title, handler, shortcut, statusTip)
-
-    def addFullButton(self, icon=None, title='', handler=None, shortcut=None, statusTip=None):
-        """
-        Add a full-size button to the end
-        """
-        return self.addButton(True, icon, title, handler, shortcut, statusTip)
-
-    def addToggleButton(self, full=False, icon=None, title=None, handler=None, shortcut=None, statusTip=None, menu=None):
-        """
-        Add a togglebutton to the end
-        """
-        btn = QtWidgets.QToolButton()
-        btn.setAutoRaise(True)
-        btn.setCheckable(True)
-
-        # full
-        s = 32 if full else 16
-        btn.setIconSize(QtCore.QSize(s, s))
-
-        # icon
-        if icon != None:
-            icon = QtGui.QIcon(icon)
-            btn.setIcon(icon)
-
-        # title
-        if title != None:
-            btn.setText(title)
-        if full: btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        else: btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-
-        # handler
-        if handler != None:
-            btn.clicked.connect(handler)
-
-        # shortcut
-        if shortcut != None:
-            sh = QtGui.QShortcut(shortcut, self)
-            sh.activated.connect(lambda arg=btn: self._handleShortcut(arg))
-            self._shortcuts.append(sh)
-            self._shortcutAdded.emit()
-
-        # statusTip
-        if statusTip != None:
-            btn.setStatusTip(statusTip)
-
-        # menu
-        if menu != None:
-            btn.setMenu(menu)
-
-        self._addWidget(btn, full)
-        return btn
-
-    def addSmallToggleButton(self, icon=None, title='', handler=None, shortcut=None, statusTip=None):
-        """
-        Add a small togglebutton to the end
-        """
-        return self.addToggleButton(False, icon, title, handler, shortcut, statusTip)
-
-    def addFullToggleButton(self, icon=None, title='', handler=None, shortcut=None, statusTip=None):
-        """
-        Add a full-size togglebutton to the end
-        """
-        return self.addToggleButton(True, icon, title, handler, shortcut, statusTip)
-
-    def setTitle(self, title):
-        """
-        Set the text of the title label
-        """
-        self.groupBox.setText(title)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 0)
+        lay.setSpacing(1)
+        lay.addLayout(self._grid, 1)
+        lay.addWidget(self._caption, 0, Qt.AlignHCenter)
 
     def title(self):
-        """
-        Return the text of the title label
-        """
-        return str(self.groupBox.text())
+        return self._title
 
+    def setTitle(self, title):
+        self._title = title
+        self._caption.setText(title.upper() + "  ▾")
+
+    def actions_(self):
+        return list(self._actions)
+
+    def addAction(self, action, menu=None, large=None):
+        """Add a command. Returns the tile, or None when it overflowed."""
+        self._actions.append(action)
+        self._menu.addAction(action)
+        if large is None:
+            large = self._large < MAX_LARGE
+        if large:
+            if self._row:
+                self._col += 1
+                self._row = 0
+            btn = RibbonButton(action, True, menu)
+            self._grid.addWidget(btn, 0, self._col, self._rows, 1)
+            self._large += 1
+            self._col += 1
+            return btn
+        small_cols = self._col - self._large
+        if small_cols >= MAX_SMALL_COLS:
+            return None                     # reachable from the caption menu
+        btn = RibbonButton(action, False, menu)
+        self._grid.addWidget(btn, self._row, self._col, Qt.AlignLeft | Qt.AlignTop)
+        self._row += 1
+        if self._row == self._rows:
+            self._row = 0
+            self._col += 1
+        return btn
+
+    def addSeparator(self):
+        self._menu.addSeparator()
+
+    def overflowCount(self):
+        shown = self._grid.count()
+        return len(self._actions) - shown
+
+
+class QModernTab(QtWidgets.QWidget):
+    """The panels of one workspace (workbench)."""
+
+    _shortcutAdded = QtCore.Signal()
+
+    def __init__(self, title):
+        super().__init__()
+        self._title = title
+        self._sections = []
+        self._lay = QtWidgets.QHBoxLayout(self)
+        self._lay.setContentsMargins(6, 4, 6, 2)
+        self._lay.setSpacing(2)
+        self._lay.addStretch(1)
+
+    def title(self):
+        return self._title
+
+    def sections(self):
+        return list(self._sections)
+
+    def _shortcuts(self):
+        return []
+
+    def addSection(self, title, numRow=3):
+        section = QModernSection(title, numRow)
+        stretch_at = self._lay.count() - 1
+        if self._sections:
+            sep = QtWidgets.QFrame()
+            sep.setObjectName("MUIPanelSep")
+            sep.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self._lay.insertWidget(stretch_at, sep)
+            stretch_at += 1
+        self._lay.insertWidget(stretch_at, section)
+        self._sections.append(section)
+        return section
+
+    def clear(self):
+        while self._lay.count() > 1:
+            item = self._lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._sections = []
+
+
+class QModernMenu(QtWidgets.QWidget):
+    """Top bar + ribbon.
+
+    Signals:
+        workspaceChanged(int)  index into the workspace list (0-based)
+    """
+
+    workspaceChanged = QtCore.Signal(int)
+
+    def __init__(self, icon, project):
+        super().__init__()
+        self.setObjectName("MUIRibbonRoot")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self._tabs = []
+        self._changing = False
+        self._collapsed = False
+        self._QFileMenu = QFileMenu()
+
+        # --- top bar -------------------------------------------------------
+        bar = QtWidgets.QWidget()
+        bar.setObjectName("MUIBar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        barLay = QtWidgets.QHBoxLayout(bar)
+        barLay.setContentsMargins(6, 4, 6, 4)
+        barLay.setSpacing(8)
+
+        self._appBtn = QtWidgets.QToolButton()
+        self._appBtn.setObjectName("MUIAppButton")
+        self._appBtn.setIcon(icon)
+        self._appBtn.setIconSize(QtCore.QSize(20, 20))
+        self._appBtn.setText("File")
+        self._appBtn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._appBtn.setToolTip("File, recent documents and Modern UI settings")
+        self._appBtn.clicked.connect(self._showFileMenu)
+        barLay.addWidget(self._appBtn)
+
+        lbl = QtWidgets.QLabel("WORKSPACE")
+        lbl.setObjectName("MUIWorkspaceLabel")
+        barLay.addWidget(lbl)
+
+        self._combo = QtWidgets.QComboBox()
+        self._combo.setObjectName("MUIWorkspace")
+        self._combo.setIconSize(QtCore.QSize(18, 18))
+        self._combo.setMaxVisibleItems(24)
+        self._combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._combo.setToolTip("Switch workbench")
+        self._combo.currentIndexChanged.connect(self._comboChanged)
+        barLay.addWidget(self._combo)
+
+        barLay.addStretch(1)
+
+        self._search = QtWidgets.QLineEdit()
+        self._search.setObjectName("MUISearch")
+        self._search.setPlaceholderText("Search commands…")
+        self._search.setClearButtonEnabled(True)
+        self._search.setToolTip("Type a command name, press Enter to run it")
+        self._searchModel = QtGui.QStandardItemModel(self)
+        comp = QtWidgets.QCompleter(self._searchModel, self)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchContains)
+        comp.setCompletionMode(QtWidgets.QCompleter.CompletionMode.PopupCompletion)
+        comp.setMaxVisibleItems(14)
+        comp.activated[QtCore.QModelIndex].connect(self._runCompletion)
+        self._completer = comp
+        self._search.setCompleter(comp)
+        self._search.returnPressed.connect(self._runTyped)
+        barLay.addWidget(self._search)
+
+        self._minBtn = QtWidgets.QToolButton()
+        self._minBtn.setObjectName("MUIIconButton")
+        self._minBtn.setArrowType(Qt.UpArrow)
+        self._minBtn.setAutoRaise(True)
+        self._minBtn.setToolTip("Collapse the ribbon")
+        self._minBtn.clicked.connect(self.toggleCollapsed)
+        barLay.addWidget(self._minBtn)
+
+        # --- ribbon --------------------------------------------------------
+        self._stack = QtWidgets.QStackedWidget()
+        self._stack.setObjectName("MUIRibbon")
+        self._stack.setAttribute(Qt.WA_StyledBackground, True)
+
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(bar)
+        lay.addWidget(self._stack, 1)
+        self._bar = bar
+
+        self.applyTheme()
+
+    # ---- theme ------------------------------------------------------------
+    _themeTokens = None
+    _theming = False
+
+    def applyTheme(self, force=False):
+        """Restyle only when the light/dark choice actually changes.
+
+        setStyleSheet itself posts a PaletteChange, so an unguarded
+        re-apply from changeEvent recurses until Python crashes.
+        """
+        if self._theming:
+            return
+        t = theme.tokens(QtWidgets.QApplication.instance())
+        if t is self._themeTokens and not force:
+            return
+        self._theming = True
+        try:
+            self._themeTokens = t
+            self.setStyleSheet(theme.stylesheet(t))
+        finally:
+            self._theming = False
+
+    def changeEvent(self, ev):
+        if ev.type() == QtCore.QEvent.Type.PaletteChange and not self._theming:
+            self.applyTheme()
+        super().changeEvent(ev)
+
+    # ---- workspaces -------------------------------------------------------
+    def addTab(self, icon, title):
+        tab = QModernTab(title)
+        self._tabs.append(tab)
+        scrl = QtWidgets.QScrollArea()
+        scrl.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scrl.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scrl.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scrl.setWidgetResizable(True)
+        scrl.setWidget(tab)
+        self._stack.addWidget(scrl)
+        self._changing = True
+        self._combo.addItem(icon, title)
+        self._changing = False
+        return tab
+
+    def tabs(self):
+        return list(self._tabs)
+
+    def currentIndex(self):
+        return self._combo.currentIndex()
+
+    def currentTitle(self):
+        return self._combo.currentText()
+
+    def currentTab(self):
+        i = self._combo.currentIndex()
+        return self._tabs[i] if 0 <= i < len(self._tabs) else None
+
+    def indexOf(self, title):
+        return self._combo.findText(title)
+
+    def setCurrentIndex(self, index, emit=True):
+        """Show a workspace. emit=False syncs the UI without re-activating."""
+        if index < 0 or index >= len(self._tabs):
+            return
+        self._changing = not emit
+        self._combo.setCurrentIndex(index)
+        self._stack.setCurrentIndex(index)
+        self._changing = False
+
+    def _comboChanged(self, index):
+        if index < 0:
+            return
+        self._stack.setCurrentIndex(index)
+        if not self._changing:
+            self.workspaceChanged.emit(index)
+
+    # ---- file menu --------------------------------------------------------
+    def fileMenu(self):
+        return self._QFileMenu
+
+    def setFileMenu(self, menu):
+        self._QFileMenu = menu
+
+    def _showFileMenu(self):
+        if self._QFileMenu is not None:
+            self._QFileMenu.exec(self._appBtn.mapToGlobal(QtCore.QPoint(0, self._appBtn.height())))
+
+    # ---- collapse ---------------------------------------------------------
+    def toggleCollapsed(self):
+        self._collapsed = not self._collapsed
+        self._stack.setVisible(not self._collapsed)
+        self._minBtn.setArrowType(Qt.DownArrow if self._collapsed else Qt.UpArrow)
+        self._minBtn.setToolTip("Expand the ribbon" if self._collapsed else "Collapse the ribbon")
+
+    def isCollapsed(self):
+        return self._collapsed
+
+    # ---- command search ---------------------------------------------------
+    def setSearchActions(self, actions):
+        """actions: iterable of (label, QAction)."""
+        self._searchModel.clear()
+        seen = set()
+        for label, act in actions:
+            key = label.lower()
+            if not label or key in seen:
+                continue
+            seen.add(key)
+            it = QtGui.QStandardItem(act.icon(), label)
+            it.setData(act, Qt.UserRole)
+            it.setToolTip(act.statusTip() or label)
+            self._searchModel.appendRow(it)
+        self._searchModel.sort(0)
+
+    def _runCompletion(self, index):
+        act = self._completer.completionModel().data(index, Qt.UserRole)
+        self._fire(act)
+
+    def _runTyped(self):
+        text = self._search.text().strip().lower()
+        if not text:
+            return
+        hits = self._searchModel.match(self._searchModel.index(0, 0), Qt.DisplayRole,
+                                       text, 1, Qt.MatchContains)
+        if hits:
+            self._fire(hits[0].data(Qt.UserRole))
+
+    def _fire(self, act):
+        self._search.clear()
+        self._search.clearFocus()
+        if act is not None:
+            try:
+                if act.isEnabled():
+                    act.trigger()
+            except RuntimeError:
+                pass
