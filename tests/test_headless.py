@@ -417,6 +417,32 @@ check(not mw.findChildren(QtCore.QObject, "Tree viewpin") and tv.maximumHeight()
       "a new panel appearing doesn't re-attach the collapse helper to the Tree view (max %d)" % tv.maximumHeight())
 ov = QtWidgets.QDockWidget("Other", None); ov.setObjectName("Overlaid"); sp = QtWidgets.QSplitter(); ov.setParent(sp)
 check(not MD.managed(ov), "a dock inside an overlay panel is left alone")
+# ---- auto-hide: right side only; tabbed right docks open from their tabs ----
+from dock import ModernDock as MD2
+mw.resize(780, 620); settle()
+lft = QtWidgets.QDockWidget("Left panel", mw); lft.setObjectName("Left panel"); lft.setWidget(QtWidgets.QLabel("L"))
+mw.addDockWidget(QtCore.Qt.LeftDockWidgetArea, lft); lft.show(); settle()
+check(lft.width() > 60 and lft.maximumWidth() > 1000, "left-hand panels don't auto-hide (w %d)" % lft.width())
+rs = []
+for n in ("Report", "Selection", "Python"):
+    d = QtWidgets.QDockWidget(n, mw); d.setObjectName(n); d.setWidget(QtWidgets.QLabel(n))
+    mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, d); d.show(); rs.append(d)
+mw.tabifyDockWidget(rs[0], rs[1]); mw.tabifyDockWidget(rs[0], rs[2]); rs[0].raise_(); settle()
+for d in rs:
+    if MD2._pinOf(d) is None: MD2.ModernDock(d)
+settle()
+check(all(d.maximumWidth() <= 24 for d in rs), "right-hand tabs start collapsed")
+hov = mw.findChild(QtCore.QObject, "MUITabHover"); hov.attach()
+bar = [b for b in mw.findChildren(QtWidgets.QTabBar) if b.parent() is mw and b.isVisible() and hov._sideOf(b) == QtCore.Qt.RightDockWidgetArea][0]
+i = [bar.tabText(j) for j in range(bar.count())].index("Python")
+QtGui.QCursor.setPos(bar.mapToGlobal(bar.tabRect(i).center()))
+app.sendEvent(bar, QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
+check(bar.currentIndex() == i and rs[2].isVisible() and rs[2].maximumWidth() > 1000,
+      "hovering a back tab (Python) brings it forward and opens the strip")
+QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(300, 300)))
+app.sendEvent(bar, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(700, loop.quit); loop.exec(); settle()
+check(all(d.maximumWidth() <= 24 for d in rs), "leaving the strip collapses it again")
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))

@@ -161,6 +161,12 @@ class ModernDock(QtCore.QObject):
                 return True
 
             elif event.type() == QtCore.QEvent.Type.Leave:
+                hover = mw.findChild(QtCore.QObject, "MUITabHover")
+                if hover is not None:
+                    # going from the dock onto its tabs must not snap it shut
+                    hover._area = area
+                    hover._closer.start(400)
+                    return True
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
                     if not managed(dockWid) or area == QtCore.Qt.NoDockWidgetArea: continue
                     if dockWid.isVisible and (mw.dockWidgetArea(dockWid) is area):
@@ -194,6 +200,16 @@ class ModernDock(QtCore.QObject):
             mw.resizeDocks([dock], [self.orgHeight], QtCore.Qt.Vertical)
 
     def collapsedDock(self, dock, area):
+        if not collapsible(area):
+            # this side doesn't auto-hide: make sure it's open and normal
+            self.side = area in (QtCore.Qt.LeftDockWidgetArea, QtCore.Qt.RightDockWidgetArea)
+            self.docked = False
+            dock.setFeatures(self.visible)
+            dock.setMinimumSize(0, 0)
+            dock.setMaximumSize(16777215, 16777215)
+            pins = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")
+            if pins: pins[0].title.setText(dock.windowTitle().replace('&', ''))
+            return
         self.side = False
         self.docked = True
         TBHeight = 24
@@ -228,6 +244,94 @@ class ModernDock(QtCore.QObject):
     def onClose(self):
         self.deleteLater()
 
+SIDES = {"Left": QtCore.Qt.LeftDockWidgetArea, "Right": QtCore.Qt.RightDockWidgetArea,
+         "Top": QtCore.Qt.TopDockWidgetArea, "Bottom": QtCore.Qt.BottomDockWidgetArea}
+
+
+def collapsible(area):
+    """Sides whose docks auto-hide (param AutoHideSides, default the right
+    side only: the left holds the ribbon, Tasks and Properties, always open)."""
+    sides = params.GetString("AutoHideSides", "Right").split("|")
+    return any(SIDES.get(s.strip()) == area for s in sides)
+
+
+def _pinOf(dock):
+    found = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")
+    return found[0] if found else None
+
+
+def _areaDocks(area):
+    return [d for d in mw.findChildren(QtWidgets.QDockWidget)
+            if managed(d) and d.isVisible() and not d.isFloating()
+            and mw.dockWidgetArea(d) == area]
+
+
+class TabHover(QtCore.QObject):
+    """Tabbed docks that auto-hide: only the front tab's dock gets the mouse,
+    so the others could never open. The tab bar (put along the edge of the
+    strip) opens the side on hover and brings the hovered tab to the front."""
+
+    def __init__(self):
+        super().__init__(mw)
+        self.setObjectName("MUITabHover")
+        self._timer = QtCore.QTimer(self)
+        self._timer.timeout.connect(self.attach)
+        self._timer.start(1000)
+        self._closer = QtCore.QTimer(self)
+        self._closer.setSingleShot(True)
+        self._closer.timeout.connect(self.maybeCollapse)
+        self.attach()
+
+    def _sideOf(self, bar):
+        titles = {bar.tabText(i).replace('&', '') for i in range(bar.count())}
+        for d in mw.findChildren(QtWidgets.QDockWidget):
+            if d.windowTitle().replace('&', '') in titles and managed(d):
+                return mw.dockWidgetArea(d)
+        return None
+
+    def attach(self):
+        for bar in mw.findChildren(QtWidgets.QTabBar):
+            if bar.parent() is mw and not bar.property("mui_hover"):
+                bar.setProperty("mui_hover", True)
+                bar.setMouseTracking(True)
+                bar.installEventFilter(self)
+
+    def eventFilter(self, bar, ev):
+        t = ev.type()
+        if t in (QtCore.QEvent.Type.Enter, QtCore.QEvent.Type.MouseMove,
+                 QtCore.QEvent.Type.HoverMove):
+            area = self._sideOf(bar)
+            if area is not None and collapsible(area):
+                self._closer.stop()
+                pos = bar.mapFromGlobal(QtGui.QCursor.pos())
+                i = bar.tabAt(pos)
+                if i >= 0 and i != bar.currentIndex():
+                    bar.setCurrentIndex(i)
+                for d in _areaDocks(area):
+                    p = _pinOf(d)
+                    if p is not None and p.autoHide and d.minimumWidth() <= 24 and d.maximumWidth() <= 24:
+                        p.openDock(d)
+                self._area = area
+        elif t == QtCore.QEvent.Type.Leave:
+            self._closer.start(400)
+        return False
+
+    def maybeCollapse(self):
+        area = getattr(self, "_area", None)
+        if area is None or not collapsible(area):
+            return
+        cur = QtGui.QCursor.pos()
+        docks = _areaDocks(area)
+        for w in docks + [b for b in mw.findChildren(QtWidgets.QTabBar) if b.parent() is mw]:
+            r = QtCore.QRect(w.mapToGlobal(QtCore.QPoint(0, 0)), w.size())
+            if w.isVisible() and r.contains(cur):
+                return
+        for d in docks:
+            p = _pinOf(d)
+            if p is not None and p.autoHide:
+                p.collapsedDock(d, area)
+
+
 def managed(dock):
     """Docks the collapse helper may take over. FreeCAD's transparent overlay
     panels are FreeCAD's own: replacing their title bar and features broke
@@ -245,9 +349,13 @@ def managed(dock):
 
 
 def run():
+    # tabs of the right-hand docks along the strip's edge, readable when collapsed
+    mw.setTabPosition(QtCore.Qt.RightDockWidgetArea, QtWidgets.QTabWidget.TabPosition.East)
     for dock in mw.findChildren(QtWidgets.QDockWidget):
         if not managed(dock): continue
         ModernDock(dock)
+    if mw.findChild(QtCore.QObject, "MUITabHover") is None:
+        TabHover()
 
     for dock in mw.findChildren(QtWidgets.QDockWidget):
         object = mw.findChildren(QtCore.QObject, dock.objectName()+"pin")
