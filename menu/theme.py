@@ -206,7 +206,7 @@ def stylesheet(t):
 #MUIPanel QToolButton#MUIFlyTile::menu-indicator {{ image: none; width: 0; }}
 #MUIPanel QToolButton#MUICaption[mui_vertical="true"] {{
     color: {text}; font-size: 8pt; font-weight: 700; letter-spacing: 1px;
-    text-align: left; padding: 3px 8px; border-radius: 0;
+    text-align: left; padding: 1px 8px; border-radius: 0;
     border: none; border-left: 3px solid {accent}; background: transparent;
 }}
 #MUIPanel QToolButton#MUICaption[mui_vertical="true"]:hover {{ background: {hover}; color: {accent}; }}

@@ -29,7 +29,7 @@ STRIP_ICON = 20          # all tiles in the compact one-row strip
 STRIP_HEIGHT = 34        # ribbon height of the strip (px)
 VERTICAL_WIDTH = 260     # preferred width when docked beside the tree view
 TILE_ICON = 24           # side layout: family tile icon
-TILE_HEIGHT = 44         # side layout: family tile height
+TILE_HEIGHT = 34         # side layout: family tile height (44 was too airy)
 TILE_MIN_2COL = 470      # side panel width at which family blocks go two-up
 TILE_WIDTH = 128         # named tile width when its icons sit beside it
 TILE_STACK_BELOW = 230   # narrower than this: icons go under the tile
@@ -480,8 +480,8 @@ class QModernSection(QtWidgets.QWidget):
         g = QtWidgets.QGridLayout()
         g.setContentsMargins(0, 0, 0, 0)
         if getattr(self, "_mode", "full") == "vertical":
-            g.setHorizontalSpacing(6)
-            g.setVerticalSpacing(6)
+            g.setHorizontalSpacing(4)
+            g.setVerticalSpacing(3)
         else:
             g.setHorizontalSpacing(2)
             g.setVerticalSpacing(1)
@@ -644,8 +644,8 @@ class QModernSection(QtWidgets.QWidget):
                                     QtWidgets.QSizePolicy.Policy.Fixed)
         self._setCaptionText()
         self._caption.setVisible(mode != "strip")
-        outer.setSpacing(6 if mode == "vertical" else 1)
-        outer.setContentsMargins(*((2, 2, 2, 4) if mode == "vertical" else
+        outer.setSpacing(3 if mode == "vertical" else 1)
+        outer.setContentsMargins(*((2, 0, 2, 2) if mode == "vertical" else
                                    (4, 1 if mode == "full" else 0, 4, 0)))
 
     def mode(self):
@@ -720,7 +720,7 @@ class QModernTab(QtWidgets.QWidget):
         vertical = mode == "vertical"
         self._lay.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if vertical
                                else QtWidgets.QBoxLayout.Direction.LeftToRight)
-        self._lay.setSpacing(8 if vertical else 2)
+        self._lay.setSpacing(4 if vertical else 2)
         if vertical:
             self._lay.setContentsMargins(6, 6, 6, 6)
         else:
