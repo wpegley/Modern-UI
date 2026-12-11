@@ -440,8 +440,14 @@ app.sendEvent(bar, QtCore.QEvent(QtCore.QEvent.Type.Enter)); settle()
 check(bar.currentIndex() == i and rs[2].isVisible() and rs[2].maximumWidth() > 1000,
       "hovering a back tab (Python) brings it forward and opens the strip")
 QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(300, 300)))
+front = [d for d in rs if d.isVisible()][0]
+QtGui.QCursor.setPos(front.mapToGlobal(QtCore.QPoint(-6, front.height() // 2)))   # on the resize handle
+app.sendEvent(front, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(1000, loop.quit); loop.exec(); settle()
+check(front.maximumWidth() > 1000, "parked on the resize handle, the side stays open (max %d)" % front.maximumWidth())
+QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(300, 300)))
 app.sendEvent(bar, QtCore.QEvent(QtCore.QEvent.Type.Leave))
-loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(700, loop.quit); loop.exec(); settle()
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(1000, loop.quit); loop.exec(); settle()
 check(all(d.maximumWidth() <= 24 for d in rs), "leaving the strip collapses it again")
 bare = QtWidgets.QDockWidget("Bare", mw); bare.setObjectName("Bare panel")
 mw.removeEventFilter(mw.findChildren(QtCore.QObject, "Reportpin")[0]) if False else None
@@ -465,7 +471,7 @@ mw.resizeDocks([clipd], [260], QtCore.Qt.Horizontal); settle()
 check(clipd.width() <= 270, "opened, it can be dragged narrower than its form (w %d)" % clipd.width())
 QtGui.QCursor.setPos(mw.mapToGlobal(QtCore.QPoint(200, 300)))
 app.sendEvent(clipd, QtCore.QEvent(QtCore.QEvent.Type.Leave))
-loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(700, loop.quit); loop.exec(); settle()
+loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(1000, loop.quit); loop.exec(); settle()
 app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))

@@ -180,7 +180,7 @@ class ModernDock(QtCore.QObject):
                 if hover is not None:
                     # going from the dock onto its tabs must not snap it shut
                     hover._area = area
-                    hover._closer.start(400)
+                    hover._closer.start(CLOSE_MS)
                     return True
                 for dockWid in mw.findChildren(QtWidgets.QDockWidget):
                     if not managed(dockWid) or area == QtCore.Qt.NoDockWidgetArea: continue
@@ -263,6 +263,10 @@ class ModernDock(QtCore.QObject):
 
 SIDES = {"Left": QtCore.Qt.LeftDockWidgetArea, "Right": QtCore.Qt.RightDockWidgetArea,
          "Top": QtCore.Qt.TopDockWidgetArea, "Bottom": QtCore.Qt.BottomDockWidgetArea}
+
+
+CLOSE_MS = 700       # delay before an auto-hide side closes after the mouse leaves
+GRAB_MARGIN = 14     # px around an open side that still count as "on it" (resize handle)
 
 
 def collapsible(area):
@@ -354,18 +358,24 @@ class TabHover(QtCore.QObject):
                         p.openDock(d)
                 self._area = area
         elif t == QtCore.QEvent.Type.Leave:
-            self._closer.start(400)
+            self._closer.start(CLOSE_MS)
         return False
 
     def maybeCollapse(self):
         area = getattr(self, "_area", None)
         if area is None or not collapsible(area):
             return
+        if QtWidgets.QApplication.mouseButtons() != QtCore.Qt.MouseButton.NoButton:
+            self._closer.start(CLOSE_MS)        # mid-drag (resizing): wait
+            return
         cur = QtGui.QCursor.pos()
         docks = _areaDocks(area)
         for w in docks + [b for b in mw.findChildren(QtWidgets.QTabBar) if b.parent() is mw]:
             r = QtCore.QRect(w.mapToGlobal(QtCore.QPoint(0, 0)), w.size())
-            if w.isVisible() and r.contains(cur):
+            # the resize handle sits just outside the dock: count a margin
+            if w.isVisible() and r.adjusted(-GRAB_MARGIN, -GRAB_MARGIN,
+                                            GRAB_MARGIN, GRAB_MARGIN).contains(cur):
+                self._closer.start(CLOSE_MS)    # still near: check again
                 return
         for d in docks:
             p = _pinOf(d)
