@@ -114,6 +114,19 @@ def check(cond, msg):
 
 # Start-up as seen in FreeCAD 26.3: the active workbench is not initialised
 # yet when Modern UI builds, so name() raises; it initialises a moment later.
+# Any ribbon button that becomes its own window, even for a moment (FreeCAD
+# logged "Unable to set geometry 30x30 ... RibbonButtonClassWindow").
+stray = []
+class WindowWatch(QtCore.QObject):
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QToolButton) and obj.isWindow():
+                stray.append(type(obj).__name__)
+        except Exception:
+            pass
+        return False
+watch = WindowWatch(); app.installEventFilter(watch)
+
 FCBinding.run("PartDesignWorkbench")
 dock = mw.findChild(QtWidgets.QDockWidget, "Modern Menu")
 check(dock is not None, "ribbon dock created while workbench uninitialised")
@@ -122,6 +135,7 @@ mw.show(); app.processEvents()
 check(menu.currentTab().sections() == [], "no panels before the workbench initialises")
 QtCore.QTimer.singleShot(150, wbs["PartDesignWorkbench"]._initialise)
 loop = QtCore.QEventLoop(); QtCore.QTimer.singleShot(600, loop.quit); loop.exec()
+check(not stray, "start-up: no button pops up as its own window (%d seen)" % len(stray))
 
 check(menu._combo.count() == 2, "workspace dropdown lists both workbenches")
 check(menu.currentTitle() == "Part Design", "dropdown follows the active workbench")
@@ -267,47 +281,61 @@ view = menu._stack.currentWidget().viewport()
 def inside_width(w):
     r = QtCore.QRect(w.mapTo(view, QtCore.QPoint(0, 0)), w.size())
     return w.isVisible() and r.left() >= 0 and r.right() <= view.width()
-vt = [t for s in tab.sections() for t in s.flyTiles()]
+vt = [b for s in tab.sections() for blk in s.blocks() for b in blk.buttons()]
 check(all(inside_width(t) for t in vt), "icons wrap inside the side panel (%d/%d, panel %dpx)"
       % (sum(inside_width(t) for t in vt), len(vt), view.width()))
-check(all(s._caption.isVisible() and s._caption.geometry().top() < min(t.geometry().top() for t in s.flyTiles())
+check(all(s._caption.isVisible() and s._caption.mapTo(s, QtCore.QPoint(0, 0)).y() < min(t.mapTo(s, QtCore.QPoint(0, 0)).y() for t in s.flyTiles())
           for s in tab.sections()), "panel titles sit above their icons")
 check(dock.height() > 400, "uses the height (%dpx)" % dock.height())
 
-# ---- side layout: tool families as flyout tiles -------------------------
+# ---- side layout: family blocks, everything visible ---------------------
 fam = {s.title(): len(s.families()) for s in tab.sections()}
 check(fam == {"General": 4, "Helper": 1, "Modeling": 4}, "toolbars split into tool families %s" % fam)
-check(all(len(s.flyTiles()) == len(s.families()) for s in tab.sections()), "one tile per family")
-check(all(not t.isVisible() for s in tab.sections() for t in s._tiles), "the plain icons are not shown at the side")
+check(all(len(s.blocks()) == len(s.families()) for s in tab.sections()), "one block per family")
+check(all(not t.isVisible() for s in tab.sections() for t in s._tiles), "the top-layout icons are not shown at the side")
 modeling._tiles[0].action().setEnabled(False); modeling._tiles[0].action().setEnabled(True); settle()
 check(not modeling._tiles[0].isVisible(), "a parked icon stays hidden when its command changes")
-ft = modeling.flyTiles()
-check(all(t.text().strip() for t in ft), "every tile shows its tool name")
-check(all(s._caption.geometry().left() <= 4 for s in tab.sections()), "section headers sit at the left, on the accent bar")
-check(ft[1].hasFlyout() and len(ft[1].family()) == 5, "families sit behind a flyout (%d tools)" % len(ft[1].family()))
+def shown(s):
+    return [b for blk in s.blocks() for b in blk.buttons() if b.isVisible()]
+check(all(len(shown(s)) == len(s.actions_()) for s in tab.sections()),
+      "every command is visible at the side, nothing hidden (%s)" %
+      {s.title(): "%d/%d" % (len(shown(s)), len(s.actions_())) for s in tab.sections()})
+check(all(inside_width(b) for s in tab.sections() for b in shown(s)), "all of them fit the panel width")
 mw.resizeDocks([dock], [260], QtCore.Qt.Horizontal); settle()
-check(ft[0].geometry().top() == ft[1].geometry().top() and modeling.columns() == 2, "two tiles per row at %dpx" % view.width())
-check(all(inside_width(t) for t in vt), "two-up tiles fit the panel")
+blk = modeling.blocks()[1]
+check(not blk.isStacked() and all(i.geometry().left() >= blk.tile.geometry().right() for i in blk.icons),
+      "a family's other tools sit beside its named tile (ANSYS-style)")
+check(all(blk.tile.geometry().top() <= i.geometry().top() < blk.tile.geometry().bottom() + 34 for i in blk.icons),
+      "the icons stay level with their tile")
+check(all(t.text().strip() for t in modeling.flyTiles()), "every family tile shows its tool name")
+clipped = [t.text() for s in tab.sections() for t in s.flyTiles()
+           if "…" in t.text()
+           or any(t.fontMetrics().horizontalAdvance(line) > t.labelRoom() for line in t.text().split("\n"))]
+check(not clipped, "no tile name is cut short at %dpx %s" % (view.width(), clipped))
+check(not any(t.hasFlyout() for t in modeling.flyTiles()), "no hidden flyouts")
+img = blk.tile.grab().toImage()
+card = img.pixelColor(img.width() // 2, 3)
+check(card.name().upper() == T.DARK["card"].upper(), "family tiles are drawn as cards (%s)" % card.name())
+first = blk.tile.action().text()
+blk.tile.click(); settle()
+check(fired[-1:] == [first], "the named tile runs its tool (%s)" % first)
+blk.icons[2].click(); settle()
+check(fired[-1:] == [blk.icons[2].action().text()] and blk.tile.action().text() == first,
+      "icons run their own tool; the tile doesn't change")
+check(modeling.columns() == 1, "one block per row in a %dpx panel" % view.width())
 mw.grab().save(os.path.join(OUT, "ribbon_vertical.png"))
-first = ft[1].action().text()
-ft[1].click(); settle()
-check(fired[-1:] == [first], "a click runs the family's main tool (%s)" % first)
-pick = ft[1].family()[3]
-ft[1]._flyout.popup(QtCore.QPoint(0, 0)); settle()
-pick.trigger(); ft[1]._flyout.hide(); settle()
-check(ft[1].action() is pick and pick.text() in ft[1].text().replace("\n", " ") or pick.text()[:6] in ft[1].text(),
-      "the tool picked from the flyout becomes the main tool (%s)" % pick.text())
-again = FCBinding.QtWidgets.QWidget()
-from menu.ModernMenu import FlyoutTile
-clone = FlyoutTile(ft[1].family(), ft[1]._key)
-check(clone.action() is pick, "the choice is remembered next time")
-ft[1].setAction(ft[1].family()[0])
-ft[1]._flyout.popup(QtCore.QPoint(0, 0)); settle()
-ft[1]._flyout.grab().save(os.path.join(OUT, "flyout.png")); ft[1]._flyout.hide()
+mw.resizeDocks([dock], [520], QtCore.Qt.Horizontal); settle()
+b0, b1 = modeling.blocks()[0], modeling.blocks()[1]
+check(modeling.columns() == 2 and b0.geometry().top() == b1.geometry().top(), "two blocks per row when wide (%dpx)" % view.width())
+mw.grab().save(os.path.join(OUT, "ribbon_vertical_wide.png"))
+mw.resizeDocks([dock], [260], QtCore.Qt.Horizontal); settle()
 mw.grab().save(os.path.join(OUT, "ribbon_vertical.png"))
 mw.resizeDocks([dock], [170], QtCore.Qt.Horizontal); settle()
-check(all(inside_width(t) for t in vt) and modeling.columns() == 1,
+check(all(inside_width(t) for t in vt if t.isVisible()) and modeling.columns() == 1,
       "one tile per row when narrow (%dpx)" % view.width())
+nb = modeling.blocks()[1]
+check(nb.isStacked() and all(i.geometry().top() > nb.tile.geometry().bottom() for i in nb.icons),
+      "narrow: the icons move under their tile")
 menu.dockRequested.emit("top"); settle()
 mw.resizeDocks([dock], [menu._bar.sizeHint().height() + 140], QtCore.Qt.Vertical); settle()
 check(mw.dockWidgetArea(dock) == QtCore.Qt.TopDockWidgetArea and not menu.isVertical()
@@ -315,6 +343,8 @@ check(mw.dockWidgetArea(dock) == QtCore.Qt.TopDockWidgetArea and not menu.isVert
 check(all(fully_visible(t) for s in tab.sections() for t in s._tiles), "top again: every tile visible")
 check(PARAMS["BaseApp/ModernUI"].d.get("DockArea") == "top", "top remembered")
 
+check(not stray, "no button ever pops up as its own window (%d seen: %s)" % (len(stray), sorted(set(stray))))
+app.removeEventFilter(watch)
 sig.mainWindowClosed.emit(); settle()   # as FreeCAD does on exit
 print("PySide", PySide6.__version__, "| failures:", len(fails))
 sys.exit(1 if fails else 0)

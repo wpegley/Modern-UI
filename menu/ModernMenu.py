@@ -30,7 +30,9 @@ STRIP_HEIGHT = 34        # ribbon height of the strip (px)
 VERTICAL_WIDTH = 260     # preferred width when docked beside the tree view
 TILE_ICON = 24           # side layout: family tile icon
 TILE_HEIGHT = 44         # side layout: family tile height
-TILE_MIN_2COL = 220      # side panel width at which tiles go two-up
+TILE_MIN_2COL = 470      # side panel width at which family blocks go two-up
+TILE_WIDTH = 128         # named tile width when its icons sit beside it
+TILE_STACK_BELOW = 230   # narrower than this: icons go under the tile
 LARGE_WIDTH = 68         # px, Fusion-like fixed tile width
 MAX_LARGE = 2            # large tiles per panel, the rest are compact
 MAX_SMALL_COLS = 4       # compact columns per panel before overflow
@@ -202,8 +204,12 @@ class RibbonButton(QtWidgets.QToolButton):
         try:
             self.setIcon(a.icon())
             self.setEnabled(a.isEnabled())
-            # a parked tile belongs to the other layout; never re-show it
-            self.setVisible(a.isVisible() and not getattr(self, "_parked", False))
+            # A parked tile belongs to the other layout; never re-show it.
+            # Never show a button that has no parent yet: Qt would make it
+            # a top-level window (Windows then logs "Unable to set
+            # geometry 30x30 ... RibbonButtonClassWindow").
+            if self.parentWidget() is not None:
+                self.setVisible(a.isVisible() and not getattr(self, "_parked", False))
             self.setCheckable(a.isCheckable())
             if a.isCheckable():
                 self.setChecked(a.isChecked())
@@ -250,6 +256,9 @@ class FlyoutTile(RibbonButton):
         self._family = family
         self._key = key
         self.setObjectName("MUIFlyTile")
+        # created with a parent, it was styled before it had this name
+        self.style().unpolish(self)
+        self.style().polish(self)
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -272,7 +281,11 @@ class FlyoutTile(RibbonButton):
             self._flyout = extraMenu or primary.menu()
         if self._flyout is not None:
             self.setMenu(self._flyout)
-            self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.DelayedPopup)
+            # a family flyout opens on hold; FreeCAD's own dropdown commands
+            # keep their visible arrow
+            self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.DelayedPopup
+                              if len(self._family) > 1 else
+                              QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self._sync()
 
     def family(self):
@@ -304,11 +317,16 @@ class FlyoutTile(RibbonButton):
     def setCompact(self, compact):
         pass                      # tiles have one form
 
+    def labelRoom(self):
+        """Text width that really fits: tile minus 8px padding each side,
+        2px border, the icon and Qt's icon-to-text gap (and a menu arrow)."""
+        return self.width() - TILE_ICON - 30 - (14 if self._flyout else 0)
+
     def _label(self):
         a = self._action
         if a is None:
             return
-        room = self.width() - TILE_ICON - (24 if self._flyout else 16)
+        room = self.labelRoom()
         self.setText(_wrap2(a.text().replace("&", ""), self.fontMetrics(), max(40, room)))
 
     def _sync(self):
@@ -341,7 +359,7 @@ class FlyoutTile(RibbonButton):
 
     def paintEvent(self, ev):
         super().paintEvent(ev)
-        if self._flyout is None:
+        if self._flyout is None or len(self._family) < 2:
             return
         # ANSYS-style corner marker: this tile has a family behind it
         t = theme.CURRENT or theme.LIGHT
@@ -354,6 +372,62 @@ class FlyoutTile(RibbonButton):
                                QtCore.QPointF(r.right(), r.bottom()),
                                QtCore.QPointF(r.right(), r.bottom() - 7)])
         qp.drawPolygon(tri)
+
+
+class FamilyBlock(QtWidgets.QWidget):
+    """Side layout: one tool family, everything visible.
+
+    The family's first tool is a named tile (the family's purpose); the rest
+    of the family sits right under it as small icons. Nothing is hidden and
+    nothing moves, so positions stay put for muscle memory.
+    """
+
+    def __init__(self, family, extraMenus, parent=None):
+        super().__init__(parent)
+        self.setObjectName("MUIFamily")
+        # ANSYS-style: named tile on the left, the family's icons in a small
+        # grid to its right; stacked (icons below) when the panel is narrow
+        self._lay = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(4)
+        self.tile = FlyoutTile([family[0]], "", extraMenus.get(family[0]), self)
+        self._lay.addWidget(self.tile, 0, Qt.AlignTop)
+        self.icons = []
+        self._flow = None
+        if len(family) > 1:
+            self._flow = FlowLayout(spacing=2)
+            for a in family[1:]:
+                b = RibbonButton(a, False, extraMenus.get(a), self)
+                self._flow.addWidget(b)
+                self.icons.append(b)
+            self._lay.addLayout(self._flow, 1)
+        self._stacked = None
+        self.setStacked(False)
+
+    def setStacked(self, stacked):
+        if stacked == self._stacked:
+            return
+        self._stacked = stacked
+        self._lay.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if stacked
+                               else QtWidgets.QBoxLayout.Direction.LeftToRight)
+        if stacked or self._flow is None:
+            self.tile.setMinimumWidth(0)
+            self.tile.setMaximumWidth(16777215)
+        else:
+            self.tile.setFixedWidth(TILE_WIDTH)
+        if self._flow is not None:
+            self._flow.setContentsMargins(6 if stacked else 0, 0, 0, 0)
+
+    def isStacked(self):
+        return self._stacked
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        # room for the tile plus at least two icons beside it?
+        self.setStacked(self.width() < TILE_WIDTH + 4 + 2 * (SMALL_ICON + 12))
+
+    def buttons(self):
+        return [self.tile] + self.icons
 
 
 class QModernSection(QtWidgets.QWidget):
@@ -433,17 +507,17 @@ class QModernSection(QtWidgets.QWidget):
     def families(self):
         return [g for g in self._groups if g]
 
-    def flyTiles(self):
+    def blocks(self):
         return list(self._flyTiles)
 
+    def flyTiles(self):
+        """The named main tile of each family."""
+        return [b.tile for b in self._flyTiles]
+
     def _buildFlyTiles(self):
-        for t in self._flyTiles:
-            t.deleteLater()
-        self._flyTiles = []
-        for i, fam in enumerate(self.families()):
-            key = "{}_{}_{}".format(self._title, i, fam[0].text().replace("&", ""))
-            tile = FlyoutTile(fam, key, self._extraMenus.get(fam[0]), self)
-            self._flyTiles.append(tile)
+        for b in self._flyTiles:
+            b.deleteLater()
+        self._flyTiles = [FamilyBlock(fam, self._extraMenus, self) for fam in self.families()]
         self._flyDirty = False
 
     def setColumns(self, n):
@@ -473,7 +547,7 @@ class QModernSection(QtWidgets.QWidget):
             smalls = len(self._tiles) - self._large
             if smalls >= self._maxCols * self._rows:
                 return None                 # reachable from the caption menu
-        btn = RibbonButton(action, large, menu)
+        btn = RibbonButton(action, large, menu, self)
         if large:
             self._large += 1
         self._tiles.append(btn)
@@ -485,6 +559,8 @@ class QModernSection(QtWidgets.QWidget):
         w._parked = parked
         if parked:
             w.hide()
+        elif w.parentWidget() is None:
+            return                      # showing it now would open a window
         else:
             a = w.action()
             try:
@@ -554,7 +630,7 @@ class QModernSection(QtWidgets.QWidget):
             if self._flyDirty:
                 self._buildFlyTiles()
             for i, t in enumerate(self._flyTiles):
-                self._grid.addWidget(t, i // self._cols, i % self._cols)
+                self._grid.addWidget(t, i // self._cols, i % self._cols, Qt.AlignTop)
                 t.show()
             for c in range(self._cols):
                 self._grid.setColumnStretch(c, 1)
@@ -857,6 +933,9 @@ class QModernMenu(QtWidgets.QWidget):
         scrl.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if v else Qt.ScrollBarAsNeeded)
         scrl.setWidgetResizable(True)
         scrl.setWidget(tab)
+        # the viewport knows its real width; re-decide columns/stacking there
+        scrl.viewport().installEventFilter(self)
+        scrl.viewport().setProperty("mui_page", True)
         if self._ribbonMode in ("strip", "vertical"):
             tab.setMode(self._ribbonMode)
         self._stack.addWidget(scrl)
@@ -975,7 +1054,8 @@ class QModernMenu(QtWidgets.QWidget):
     # ---- height: full -> strip -> bar only ----------------------------------
     def minimumSizeHint(self):
         if self._vertical:
-            return QtCore.QSize(150, self._bar.sizeHint().height() + 40)
+            # widest panel header + margins + the vertical scrollbar
+            return QtCore.QSize(170, self._bar.sizeHint().height() + 40)
         # Let the dock handle shrink right down to the top bar.
         return QtCore.QSize(200, self._bar.sizeHint().height())
 
@@ -1029,14 +1109,13 @@ class QModernMenu(QtWidgets.QWidget):
             vp = scrl.viewport().size()
             hint = page.minimumSizeHint()
             if self._vertical:
-                cols = 2 if vp.width() >= TILE_MIN_2COL else 1
-                for s in page.sections():
-                    s.setColumns(cols)
-                # the height follows from the width
-                w = vp.width()
-                lay = page.layout()
-                h = lay.heightForWidth(w) if lay.hasHeightForWidth() else hint.height()
-                page.resize(w, max(vp.height(), h, hint.height()))
+                self._fitSide(scrl.viewport())
+                # Let the scroll area size the page itself: it accounts for
+                # its own scrollbar and the wrapping (height-for-width)
+                # layout. Sizing it by hand left the page too wide once the
+                # scrollbar appeared.
+                page.updateGeometry()
+                scrl.setWidgetResizable(True)
             else:
                 page.resize(max(vp.width(), hint.width()), max(vp.height(), hint.height()))
 
@@ -1112,7 +1191,21 @@ class QModernMenu(QtWidgets.QWidget):
             "Keep the ribbon open" if on else
             "Auto-hide the ribbon (it slides out when you hover the top bar)")
 
+    def _fitSide(self, viewport):
+        """Side layout: choose columns and tile/icon arrangement for a width."""
+        scrl = viewport.parentWidget()
+        page = scrl.widget() if isinstance(scrl, QtWidgets.QScrollArea) else None
+        if page is None or not hasattr(page, "sections"):
+            return
+        cols = 2 if viewport.width() >= TILE_MIN_2COL else 1
+        for s in page.sections():
+            s.setColumns(cols)       # each block arranges itself (resizeEvent)
+
     def eventFilter(self, obj, ev):
+        if (self._vertical and ev.type() == QtCore.QEvent.Type.Resize
+                and obj.property("mui_page")):
+            self._fitSide(obj)
+            return False
         if obj is self._bar and self._autoHide:
             if ev.type() == QtCore.QEvent.Type.Enter:
                 QtCore.QTimer.singleShot(180, self._maybeShowPeek)
