@@ -299,6 +299,11 @@ class ModernMenu(QModernMenu):
                 continue
             if not action.text() or isinstance(action, QtWidgets.QWidgetAction):
                 continue
+            # a command already shown in an earlier panel is not repeated
+            key = action.objectName() or action.text().replace("&", "")
+            if key in self._seen:
+                continue
+            self._seen.add(key)
             btn = TB[0].widgetForAction(action)
             menu = btn.menu() if isinstance(btn, QtWidgets.QToolButton) else None
             section.addAction(action, menu=menu, large=False if large is False else None)
@@ -356,6 +361,7 @@ class ModernMenu(QModernMenu):
         NOR = {"3": 3, "4": 4}.get(p.GetString("NumberOfRows", "3"), 5)
         names = [n for n in workbench.listToolbars() if n not in self.SKIP_TOOLBARS]
 
+        self._seen = set()
         showKeys = p.GetBool("ShowKeyboardToolbars", False)
         start = [n for n in self.START_TOOLBARS if n in names]
         last = [n for n in self.LAST_TOOLBARS if n in names]

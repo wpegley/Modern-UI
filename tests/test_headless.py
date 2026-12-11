@@ -48,7 +48,7 @@ WB = {
         "Part Design Modeling": ["Pad", "Revolution", "Additive loft", "Additive pipe", "Additive helix",
                                  "Pocket", "Hole", "Groove", "Subtractive loft", "Subtractive pipe",
                                  "Subtractive helix", "Fillet", "Chamfer", "Draft", "Thickness",
-                                 "Mirrored", "Linear pattern", "Polar pattern", "MultiTransform"],
+                                 "Mirrored", "Linear pattern", "Polar pattern", "MultiTransform", "Create sketch"],
         "View": ["Fit all"], "Workbench": ["(selector)"],
     }),
     "StructureToolsWorkbench": ("Structure Tools", {
@@ -151,6 +151,7 @@ check(htexts[:3] == ["Create part", "Create group", "Create body"], "Create part
 views = tab.sections()[2]
 check([a.text() for a in views.actions_()] == ["Isometric", "Front", "Top", "Right"] and all(not t.isLarge() for t in views._tiles), "Views panel: small icons")
 modeling = tab.sections()[1]
+check("Create sketch" not in [a.text() for a in modeling.actions_()], "a command already in an earlier panel is not repeated")
 check(len(modeling.actions_()) == 19, "every command in the caption menu")
 check(modeling.overflowCount() > 0, "overflow commands kept out of the tiles (%d)" % modeling.overflowCount())
 check(all(not tb.isVisible() for tb in toolbars.values()), "FreeCAD toolbars hidden")
