@@ -23,6 +23,7 @@ LIGHT = {
     "checked": "#D6E9F8",
     "accent": "#0696D7",
     "field": "#FFFFFF",
+    "card": "#FFFFFF",
 }
 
 DARK = {
@@ -36,6 +37,7 @@ DARK = {
     "checked": "#2F4458",
     "accent": "#2EA6E8",
     "field": "#16181B",
+    "card": "#33373E",
 }
 
 
@@ -193,9 +195,24 @@ def stylesheet(t):
 #MUIPanel QToolButton[mui_large="true"] {{ padding: 4px 2px 2px 2px; }}
 #MUIPanel QToolButton::menu-button {{ border: none; width: 12px; }}
 
+#MUIPanel QToolButton#MUIFlyTile {{
+    color: {text}; background: {card};
+    border: 1px solid {border}; border-radius: 7px;
+    padding: 2px 8px; text-align: left;
+}}
+#MUIPanel QToolButton#MUIFlyTile:hover {{ border-color: {accent}; background: {hover}; }}
+#MUIPanel QToolButton#MUIFlyTile:pressed {{ background: {pressed}; }}
+#MUIPanel QToolButton#MUIFlyTile:checked {{ border-color: {accent}; background: {checked}; }}
+#MUIPanel QToolButton#MUIFlyTile::menu-indicator {{ image: none; width: 0; }}
+#MUIPanel QToolButton#MUICaption[mui_vertical="true"] {{
+    color: {text}; font-size: 8pt; font-weight: 700; letter-spacing: 1px;
+    text-align: left; padding: 3px 8px; border-radius: 0;
+    border: none; border-left: 3px solid {accent}; background: transparent;
+}}
+#MUIPanel QToolButton#MUICaption[mui_vertical="true"]:hover {{ background: {hover}; color: {accent}; }}
 #MUIPanel QToolButton#MUICaption {{
     color: {caption}; font-size: 8pt; font-weight: 600;
-    letter-spacing: 1px; border-radius: 4px; padding: 1px 6px;
+    letter-spacing: 1px; border-radius: 4px; padding: 0px 6px;
 }}
 #MUIPanel QToolButton#MUICaption:hover {{ color: {accent}; background: {hover}; }}
 #MUIPanel QToolButton#MUICaption::menu-indicator {{ image: none; width: 0; }}

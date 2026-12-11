@@ -28,6 +28,9 @@ SMALL_ICON = 20
 STRIP_ICON = 20          # all tiles in the compact one-row strip
 STRIP_HEIGHT = 34        # ribbon height of the strip (px)
 VERTICAL_WIDTH = 260     # preferred width when docked beside the tree view
+TILE_ICON = 24           # side layout: family tile icon
+TILE_HEIGHT = 44         # side layout: family tile height
+TILE_MIN_2COL = 220      # side panel width at which tiles go two-up
 LARGE_WIDTH = 68         # px, Fusion-like fixed tile width
 MAX_LARGE = 2            # large tiles per panel, the rest are compact
 MAX_SMALL_COLS = 4       # compact columns per panel before overflow
@@ -199,7 +202,8 @@ class RibbonButton(QtWidgets.QToolButton):
         try:
             self.setIcon(a.icon())
             self.setEnabled(a.isEnabled())
-            self.setVisible(a.isVisible())
+            # a parked tile belongs to the other layout; never re-show it
+            self.setVisible(a.isVisible() and not getattr(self, "_parked", False))
             self.setCheckable(a.isCheckable())
             if a.isCheckable():
                 self.setChecked(a.isChecked())
@@ -211,6 +215,145 @@ class RibbonButton(QtWidgets.QToolButton):
             # the C++ action was deleted (workbench reloaded)
             self._action = None
             self.setEnabled(False)
+
+
+def _prefs():
+    try:
+        import FreeCAD
+        return FreeCAD.ParamGet("User parameter:BaseApp/ModernUI/Flyouts")
+    except Exception:
+        return None
+
+
+class FlyoutTile(RibbonButton):
+    """A tool family on one tile (side layout), ANSYS/Fusion style.
+
+    The tile shows the family's main tool with icon and name. A quick click
+    runs it; press-and-hold, right-click or the corner marker opens the
+    flyout with the whole family. Whatever is picked from the flyout
+    becomes the tile's main tool and is remembered (prefs key).
+    """
+
+    _family = ()
+    _key = ""
+    _flyout = None
+
+    def __init__(self, actions, key, extraMenu=None, parent=None):
+        family = list(actions)
+        primary = family[0]
+        pref = _prefs()
+        saved = pref.GetString(key, "") if pref is not None and key else ""
+        for a in family:
+            if saved and a.text().replace("&", "") == saved:
+                primary = a
+        super().__init__(primary, False, None, parent)
+        self._family = family
+        self._key = key
+        self.setObjectName("MUIFlyTile")
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setIconSize(QtCore.QSize(TILE_ICON, TILE_ICON))
+        self.setFixedHeight(TILE_HEIGHT)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
+                           QtWidgets.QSizePolicy.Policy.Fixed)
+        self._flyout = None
+        if len(self._family) > 1:
+            m = QtWidgets.QMenu(self)
+            m.setObjectName("MUIMenu")
+            m.setToolTipsVisible(True)
+            if theme.CURRENT:
+                m.setStyleSheet(theme.menu_css(theme.CURRENT))
+            for a in self._family:
+                m.addAction(a)
+            m.triggered.connect(self._promote)
+            self._flyout = m
+        elif extraMenu is not None or primary.menu() is not None:
+            self._flyout = extraMenu or primary.menu()
+        if self._flyout is not None:
+            self.setMenu(self._flyout)
+            self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.DelayedPopup)
+        self._sync()
+
+    def family(self):
+        return list(self._family)
+
+    def hasFlyout(self):
+        return self._flyout is not None
+
+    def setAction(self, action):
+        """Swap the main tool (keeps following the new action's state)."""
+        old = self._action
+        if old is action:
+            return
+        try:
+            old.changed.disconnect(self._sync)
+        except (RuntimeError, TypeError):
+            pass
+        self._action = action
+        action.changed.connect(self._sync)
+        self._sync()
+
+    def _promote(self, action):
+        if action in self._family:
+            self.setAction(action)
+            pref = _prefs()
+            if pref is not None and self._key:
+                pref.SetString(self._key, action.text().replace("&", ""))
+
+    def setCompact(self, compact):
+        pass                      # tiles have one form
+
+    def _label(self):
+        a = self._action
+        if a is None:
+            return
+        room = self.width() - TILE_ICON - (24 if self._flyout else 16)
+        self.setText(_wrap2(a.text().replace("&", ""), self.fontMetrics(), max(40, room)))
+
+    def _sync(self):
+        super()._sync()
+        try:
+            self._label()
+            if len(self._family) > 1:
+                names = ", ".join(x.text().replace("&", "") for x in self._family)
+                self.setToolTip(_tooltip(self._action) +
+                                "<div style='color:gray;margin-top:4px'>Hold or right-click: "
+                                + _esc(names) + "</div>")
+        except RuntimeError:
+            pass
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._label()
+
+    def contextMenuEvent(self, ev):
+        if self._flyout is not None:
+            self.showMenu()
+        else:
+            super().contextMenuEvent(ev)
+
+    def sizeHint(self):
+        return QtCore.QSize(110, TILE_HEIGHT)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(TILE_ICON + 24, TILE_HEIGHT)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self._flyout is None:
+            return
+        # ANSYS-style corner marker: this tile has a family behind it
+        t = theme.CURRENT or theme.LIGHT
+        qp = QtGui.QPainter(self)
+        qp.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        qp.setPen(Qt.NoPen)
+        qp.setBrush(QtGui.QColor(t["accent"]))
+        r = self.rect().adjusted(0, 0, -3, -3)
+        tri = QtGui.QPolygonF([QtCore.QPointF(r.right() - 7, r.bottom()),
+                               QtCore.QPointF(r.right(), r.bottom()),
+                               QtCore.QPointF(r.right(), r.bottom() - 7)])
+        qp.drawPolygon(tri)
 
 
 class QModernSection(QtWidgets.QWidget):
@@ -229,6 +372,12 @@ class QModernSection(QtWidgets.QWidget):
         self._col = 0
         self._row = 0
         self._shortcuts = []
+        self._groups = [[]]          # tool families, split at separators
+        self._extraMenus = {}        # FreeCAD's own dropdown menus per action
+        self._flyTiles = []
+        self._flyDirty = False
+        self._rebuildQueued = False
+        self._cols = 2
 
         self._grid = self._newGrid()
 
@@ -254,12 +403,14 @@ class QModernSection(QtWidgets.QWidget):
         lay.addWidget(self._caption, 0, Qt.AlignHCenter)
 
     def _newGrid(self):
-        if getattr(self, "_mode", "full") == "vertical":
-            return FlowLayout(spacing=2)
         g = QtWidgets.QGridLayout()
         g.setContentsMargins(0, 0, 0, 0)
-        g.setHorizontalSpacing(2)
-        g.setVerticalSpacing(1)
+        if getattr(self, "_mode", "full") == "vertical":
+            g.setHorizontalSpacing(6)
+            g.setVerticalSpacing(6)
+        else:
+            g.setHorizontalSpacing(2)
+            g.setVerticalSpacing(1)
         return g
 
     def title(self):
@@ -267,15 +418,55 @@ class QModernSection(QtWidgets.QWidget):
 
     def setTitle(self, title):
         self._title = title
-        self._caption.setText(title.upper() + "  ▾")
+        self._setCaptionText()
+
+    def _setCaptionText(self):
+        if self._mode == "vertical":
+            self._caption.setText("{}   {}  ▾".format(self._title.upper(), len(self._actions)))
+        else:
+            self._caption.setText(self._title.upper() + "  ▾")
 
     def actions_(self):
         return list(self._actions)
+
+    # ---- tool families (side layout) ------------------------------------
+    def families(self):
+        return [g for g in self._groups if g]
+
+    def flyTiles(self):
+        return list(self._flyTiles)
+
+    def _buildFlyTiles(self):
+        for t in self._flyTiles:
+            t.deleteLater()
+        self._flyTiles = []
+        for i, fam in enumerate(self.families()):
+            key = "{}_{}_{}".format(self._title, i, fam[0].text().replace("&", ""))
+            tile = FlyoutTile(fam, key, self._extraMenus.get(fam[0]), self)
+            self._flyTiles.append(tile)
+        self._flyDirty = False
+
+    def setColumns(self, n):
+        n = max(1, int(n))
+        if n != self._cols:
+            self._cols = n
+            if self._mode == "vertical":
+                self._rebuild()
+
+    def columns(self):
+        return self._cols
 
     def addAction(self, action, menu=None, large=None):
         """Add a command. Returns the tile, or None when it overflowed."""
         self._actions.append(action)
         self._menu.addAction(action)
+        self._groups[-1].append(action)
+        if menu is not None:
+            self._extraMenus[action] = menu
+        self._flyDirty = True
+        if self._mode == "vertical" and not self._rebuildQueued:
+            self._rebuildQueued = True
+            QtCore.QTimer.singleShot(0, self._rebuild)
         if large is None:
             large = self._large < MAX_LARGE
         if not large:
@@ -290,10 +481,21 @@ class QModernSection(QtWidgets.QWidget):
         self._place(btn)
         return btn
 
+    def _park(self, w, parked):
+        w._parked = parked
+        if parked:
+            w.hide()
+        else:
+            a = w.action()
+            try:
+                w.setVisible(a is None or a.isVisible())
+            except RuntimeError:
+                w.show()
+
     def _place(self, btn):
         """Put one tile into the grid according to the current mode."""
         if self._mode == "vertical":
-            self._grid.addWidget(btn)
+            self._park(btn, True)       # the side layout shows family tiles
             return
         if self._mode == "strip":
             self._grid.addWidget(btn, 0, self._col, Qt.AlignLeft | Qt.AlignVCenter)
@@ -315,10 +517,15 @@ class QModernSection(QtWidgets.QWidget):
     def setMode(self, mode):
         """'full': tiles + labels + caption below.
         'strip': one row of icons, no caption.
-        'vertical': caption on top, icons wrapping to the panel width."""
+        'vertical': header on top, one tile per tool family, 2 or 1 columns."""
         if mode == self._mode:
             return
         self._mode = mode
+        self._rebuild()
+
+    def _rebuild(self):
+        self._rebuildQueued = False
+        mode = self._mode
         # A QGridLayout keeps its old row count and minimum heights after
         # takeAt(), which left strip tiles below a 40px ribbon. Rebuild the
         # whole panel layout instead.
@@ -331,6 +538,7 @@ class QModernSection(QtWidgets.QWidget):
         old.deleteLater()
         self._grid = self._newGrid()
         if mode == "vertical":
+            # QToolButton ignores text-align, so align the header itself
             outer.addWidget(self._caption, 0, Qt.AlignLeft)
             outer.addLayout(self._grid, 0)
         else:
@@ -339,15 +547,38 @@ class QModernSection(QtWidgets.QWidget):
         self._col = self._row = 0
         for btn in self._tiles:
             btn.setCompact(mode != "full")
+            if mode != "vertical":
+                self._park(btn, False)
             self._place(btn)
+        if mode == "vertical":
+            if self._flyDirty:
+                self._buildFlyTiles()
+            for i, t in enumerate(self._flyTiles):
+                self._grid.addWidget(t, i // self._cols, i % self._cols)
+                t.show()
+            for c in range(self._cols):
+                self._grid.setColumnStretch(c, 1)
+        else:
+            for t in self._flyTiles:
+                t.hide()
+        self._caption.setProperty("mui_vertical", "true" if mode == "vertical" else "false")
+        self._caption.style().unpolish(self._caption)
+        self._caption.style().polish(self._caption)
+        self._caption.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
+                                    QtWidgets.QSizePolicy.Policy.Fixed)
+        self._setCaptionText()
         self._caption.setVisible(mode != "strip")
-        outer.setContentsMargins(4, 2 if mode == "full" else 0, 4, 4 if mode == "vertical" else 0)
+        outer.setSpacing(6 if mode == "vertical" else 1)
+        outer.setContentsMargins(*((2, 2, 2, 4) if mode == "vertical" else
+                                   (4, 1 if mode == "full" else 0, 4, 0)))
 
     def mode(self):
         return self._mode
 
     def addSeparator(self):
         self._menu.addSeparator()
+        if self._groups[-1]:
+            self._groups.append([])      # separators split tool families
 
     def overflowCount(self):
         return len(self._actions) - len(self._tiles)
@@ -417,7 +648,7 @@ class QModernTab(QtWidgets.QWidget):
         if vertical:
             self._lay.setContentsMargins(6, 6, 6, 6)
         else:
-            self._lay.setContentsMargins(6, 4 if mode == "full" else 1, 6, 2 if mode == "full" else 1)
+            self._lay.setContentsMargins(6, 2 if mode == "full" else 1, 6, 1)
         for s in self._sections:
             sep = getattr(s, "_sep", None)
             if sep is not None:
@@ -692,7 +923,7 @@ class QModernMenu(QtWidgets.QWidget):
             w.style().polish(w)
         self._appBtn.setMinimumWidth(self._appBtn.sizeHint().width())
         g = QtWidgets.QGridLayout(bar)
-        g.setContentsMargins(6, 4, 6, 4)
+        g.setContentsMargins(6, 3, 6, 3)
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(4)
         if not self._vertical:
@@ -798,7 +1029,10 @@ class QModernMenu(QtWidgets.QWidget):
             vp = scrl.viewport().size()
             hint = page.minimumSizeHint()
             if self._vertical:
-                # icons wrap: the height follows from the width
+                cols = 2 if vp.width() >= TILE_MIN_2COL else 1
+                for s in page.sections():
+                    s.setColumns(cols)
+                # the height follows from the width
                 w = vp.width()
                 lay = page.layout()
                 h = lay.heightForWidth(w) if lay.hasHeightForWidth() else hint.height()

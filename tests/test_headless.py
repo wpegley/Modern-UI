@@ -61,7 +61,7 @@ for key, (title, tbs) in WB.items():
         tb = QtWidgets.QToolBar(tbname); tb.setObjectName(tbname)
         for i, c in enumerate(cmds):
             tb.addAction(mkaction(c))
-            if i == 3: tb.addSeparator()
+            if i in (3, 8, 13): tb.addSeparator()
         mw.addToolBar(tb); toolbars[tbname] = tb
 m = mw.menuBar().addMenu("&Edit"); m.addAction(mkaction("Undo")); sub = m.addMenu("Placement"); sub.addAction(mkaction("Align to view"))
 
@@ -267,15 +267,47 @@ view = menu._stack.currentWidget().viewport()
 def inside_width(w):
     r = QtCore.QRect(w.mapTo(view, QtCore.QPoint(0, 0)), w.size())
     return w.isVisible() and r.left() >= 0 and r.right() <= view.width()
-vt = [t for s in tab.sections() for t in s._tiles]
+vt = [t for s in tab.sections() for t in s.flyTiles()]
 check(all(inside_width(t) for t in vt), "icons wrap inside the side panel (%d/%d, panel %dpx)"
       % (sum(inside_width(t) for t in vt), len(vt), view.width()))
-check(all(s._caption.isVisible() and s._caption.geometry().top() < min(t.geometry().top() for t in s._tiles)
+check(all(s._caption.isVisible() and s._caption.geometry().top() < min(t.geometry().top() for t in s.flyTiles())
           for s in tab.sections()), "panel titles sit above their icons")
 check(dock.height() > 400, "uses the height (%dpx)" % dock.height())
+
+# ---- side layout: tool families as flyout tiles -------------------------
+fam = {s.title(): len(s.families()) for s in tab.sections()}
+check(fam == {"General": 4, "Helper": 1, "Modeling": 4}, "toolbars split into tool families %s" % fam)
+check(all(len(s.flyTiles()) == len(s.families()) for s in tab.sections()), "one tile per family")
+check(all(not t.isVisible() for s in tab.sections() for t in s._tiles), "the plain icons are not shown at the side")
+modeling._tiles[0].action().setEnabled(False); modeling._tiles[0].action().setEnabled(True); settle()
+check(not modeling._tiles[0].isVisible(), "a parked icon stays hidden when its command changes")
+ft = modeling.flyTiles()
+check(all(t.text().strip() for t in ft), "every tile shows its tool name")
+check(all(s._caption.geometry().left() <= 4 for s in tab.sections()), "section headers sit at the left, on the accent bar")
+check(ft[1].hasFlyout() and len(ft[1].family()) == 5, "families sit behind a flyout (%d tools)" % len(ft[1].family()))
+mw.resizeDocks([dock], [260], QtCore.Qt.Horizontal); settle()
+check(ft[0].geometry().top() == ft[1].geometry().top() and modeling.columns() == 2, "two tiles per row at %dpx" % view.width())
+check(all(inside_width(t) for t in vt), "two-up tiles fit the panel")
+mw.grab().save(os.path.join(OUT, "ribbon_vertical.png"))
+first = ft[1].action().text()
+ft[1].click(); settle()
+check(fired[-1:] == [first], "a click runs the family's main tool (%s)" % first)
+pick = ft[1].family()[3]
+ft[1]._flyout.popup(QtCore.QPoint(0, 0)); settle()
+pick.trigger(); ft[1]._flyout.hide(); settle()
+check(ft[1].action() is pick and pick.text() in ft[1].text().replace("\n", " ") or pick.text()[:6] in ft[1].text(),
+      "the tool picked from the flyout becomes the main tool (%s)" % pick.text())
+again = FCBinding.QtWidgets.QWidget()
+from menu.ModernMenu import FlyoutTile
+clone = FlyoutTile(ft[1].family(), ft[1]._key)
+check(clone.action() is pick, "the choice is remembered next time")
+ft[1].setAction(ft[1].family()[0])
+ft[1]._flyout.popup(QtCore.QPoint(0, 0)); settle()
+ft[1]._flyout.grab().save(os.path.join(OUT, "flyout.png")); ft[1]._flyout.hide()
 mw.grab().save(os.path.join(OUT, "ribbon_vertical.png"))
 mw.resizeDocks([dock], [170], QtCore.Qt.Horizontal); settle()
-check(all(inside_width(t) for t in vt), "still wraps when made narrower (%dpx)" % view.width())
+check(all(inside_width(t) for t in vt) and modeling.columns() == 1,
+      "one tile per row when narrow (%dpx)" % view.width())
 menu.dockRequested.emit("top"); settle()
 mw.resizeDocks([dock], [menu._bar.sizeHint().height() + 140], QtCore.Qt.Vertical); settle()
 check(mw.dockWidgetArea(dock) == QtCore.Qt.TopDockWidgetArea and not menu.isVertical()
